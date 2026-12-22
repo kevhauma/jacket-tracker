@@ -1,0 +1,18 @@
+# systemd unit: runs `npm start` in /opt/jacket. Install: README.md § Deploy
+[Unit]
+Description=jacket
+After=network.target
+
+[Service]
+User=jacket
+WorkingDirectory=/opt/jacket
+# DATA_DIR, PUBLIC_HOST, PUBLIC_PORT, PRIVATE_PORT override the defaults here (data/, 127.0.0.1, 8101, 8100).
+EnvironmentFile=-/etc/jacket.env
+ExecStart=/usr/bin/env npm start
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
