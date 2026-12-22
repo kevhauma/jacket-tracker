@@ -14,3 +14,8 @@ DESIGN.md § Sites: static, script tag in `index.html`, only if it goes live. Sa
 
 - [ ] Script tag in [nye-quiz/index.html](../../nye-quiz/index.html), plus a `sites.json` entry.
 - [ ] A page view lands in jacket.
+
+## Resolution
+
+Won't do: nye-quiz is not meant to go live. It runs on a laptop on the TV at the party (nye-quiz
+PRODUCT.md), with no site to track. Reopen if that changes; the swap `jacket` Vite plugin (INT-5) ports as-is.

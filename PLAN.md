@@ -34,7 +34,7 @@ One file per ticket in [tickets/](tickets/).
 | [INT-3](tickets/INT-3.md) | P2 | Integration | money-mosaic-vibe: script tag + middleware (hairpin NAT check) | ready to deploy |
 | [INT-4](tickets/INT-4.md) | P2 | Integration | scuffed-dnd: script tag + TanStack Start middleware | ready to deploy |
 | [INT-5](tickets/INT-5.md) | P2 | Integration | swap and portfolio: script tag only | ready to deploy |
-| [INT-6](tickets/INT-6.md) | P3 | Integration | nye-quiz: script tag, only if it goes live | open |
+| [INT-6](tickets/INT-6.md) | P3 | Integration | nye-quiz: script tag, only if it goes live | won't do |
 
 ## Order (task list)
 
@@ -43,7 +43,7 @@ One file per ticket in [tickets/](tickets/).
 3. - [ ] [INF-2](tickets/INF-2.md) deploy, [INT-1](tickets/INT-1.md) snippets, [INT-2](tickets/INT-2.md) collections: the first site sends real traffic.
 4. - [x] [DASH-1](tickets/DASH-1.md) then [DASH-2](tickets/DASH-2.md), [DASH-3](tickets/DASH-3.md), [DASH-4](tickets/DASH-4.md). Until then, query the SQLite file by hand.
 5. - [ ] [INT-3](tickets/INT-3.md), [INT-4](tickets/INT-4.md), [INT-5](tickets/INT-5.md): the other sites.
-6. - [ ] [INT-6](tickets/INT-6.md) when nye-quiz goes live.
+6. - [x] ~~[INT-6](tickets/INT-6.md) when nye-quiz goes live.~~ Won't do: nye-quiz stays on the party laptop.
 
 Not planned (DESIGN.md § Out of v1): custom in-app events, country, unique visitors, bots that only
 fetch HTML, WebSocket traffic, rollup tables, a login for the dashboard.
