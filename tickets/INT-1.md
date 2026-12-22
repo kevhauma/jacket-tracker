@@ -25,7 +25,7 @@ Nothing exists.
 
 ## Acceptance criteria
 
-- [ ] Both snippets are in `README.md` with the env vars they need.
-- [ ] Each snippet is also a file under `examples/` covered by a test against a running jacket
+- [x] Both snippets are in `README.md` with the env vars they need.
+- [x] Each snippet is also a file under `examples/` covered by a test against a running jacket
       (events arrive; tracker down → the app still answers and memory stays capped).
-- [ ] With `JACKET_URL` unset the middleware adds no timer and no work.
+- [x] With `JACKET_URL` unset the middleware adds no timer and no work.

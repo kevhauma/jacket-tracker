@@ -25,7 +25,7 @@ One file per ticket in [tickets/](tickets/).
 | [ING-3](tickets/ING-3.md) | P0 | Ingest | Browser page views: `GET /s.js`, `POST /e` | done |
 | [ING-4](tickets/ING-4.md) | P0 | Ingest | Server API events: `POST /e` with a bearer token | done |
 | [INF-2](tickets/INF-2.md) | P1 | Infra | Deploy: systemd, Caddy, firewall | ready to deploy |
-| [INT-1](tickets/INT-1.md) | P1 | Integration | Backend middleware snippets in README | open |
+| [INT-1](tickets/INT-1.md) | P1 | Integration | Backend middleware snippets in README | done |
 | [INT-2](tickets/INT-2.md) | P1 | Integration | collections: script tag + middleware | open |
 | [DASH-1](tickets/DASH-1.md) | P1 | Dashboard | Read API + dashboard shell (site picker, date range) | open |
 | [DASH-2](tickets/DASH-2.md) | P2 | Dashboard | Pages and Device sections | open |

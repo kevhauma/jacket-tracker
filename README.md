@@ -15,6 +15,102 @@ npm start        # node src/main.ts
 npm run check    # tsc + node --test
 ```
 
+## Backend middleware
+
+A backend reports its API calls with one pasted file and two env vars, no shared package. Add the site to
+`sites.json` with a `token` (`openssl rand -hex 32`), then in the app's environment:
+
+```bash
+JACKET_URL=https://jacket.domain.com   # unset (dev): the middleware does nothing and starts no timer
+JACKET_TOKEN=<the site's token from sites.json>
+```
+
+Each copy records `{ ts, method, route, status, durationMs, ua }` per response, skips `/healthz` and
+`/api/health`, buffers up to 500 entries in memory, and flushes every 5 s with a 2 s timeout. A failed flush drops
+the batch, so a down tracker never slows the app. jacket strips query strings and turns numeric / UUID / long-hex
+path segments into `:id`.
+
+**Express** ([examples/express.ts](examples/express.ts)): `app.use(jacket)` before the API routes. When a route
+matched, it sends the template (`/api/items/:id`); otherwise the raw path.
+
+```ts
+// jacket: records API calls and sends them to $JACKET_URL. `app.use(jacket)` before the API routes.
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+type ApiEvent = { ts: number; method: string; route: string; status: number; durationMs: number; ua: string };
+const { JACKET_URL, JACKET_TOKEN } = process.env;
+const buffer: ApiEvent[] = []; // capped at 500, so a down tracker never grows memory
+const skip = new Set(['/healthz', '/api/health']);
+
+if (JACKET_URL) {
+  setInterval(() => {
+    // 25 per POST stays under jacket's 16 KB body limit. A failed batch is dropped.
+    while (buffer.length) {
+      fetch(`${JACKET_URL}/e`, {
+        method: 'POST', body: JSON.stringify(buffer.splice(0, 25)), signal: AbortSignal.timeout(2000),
+        headers: { authorization: `Bearer ${JACKET_TOKEN}`, 'content-type': 'application/json' },
+      }).catch(() => {});
+    }
+  }, 5000).unref();
+}
+
+type Req = IncomingMessage & { baseUrl?: string; originalUrl?: string; route?: { path: string } };
+
+export function jacket(req: Req, res: ServerResponse, next: () => void) {
+  if (!JACKET_URL) return next();
+  const start = performance.now();
+  res.on('finish', () => {
+    const path = (req.originalUrl ?? req.url ?? '/').split('?')[0]!;
+    if (skip.has(path) || buffer.length >= 500) return;
+    buffer.push({
+      ts: Date.now(), method: req.method ?? 'GET', status: res.statusCode, durationMs: performance.now() - start,
+      route: req.route ? req.baseUrl + req.route.path : path, // the template (/api/items/:id) when a route matched
+      ua: (req.headers['user-agent'] ?? '').slice(0, 256),
+    });
+  });
+  next();
+}
+```
+
+**TanStack Start, or any fetch handler** ([examples/fetch.ts](examples/fetch.ts)): wrap the server entry's `fetch`.
+
+```ts
+// jacket: records API calls and sends them to $JACKET_URL. Wrap the server entry's fetch handler
+// (TanStack Start: `src/server/entry.ts`): `fetch: withJacket(async (request, ...rest) => …)`.
+type ApiEvent = { ts: number; method: string; route: string; status: number; durationMs: number; ua: string };
+const { JACKET_URL, JACKET_TOKEN } = process.env;
+const buffer: ApiEvent[] = []; // capped at 500, so a down tracker never grows memory
+const skip = new Set(['/healthz', '/api/health']);
+
+if (JACKET_URL) {
+  setInterval(() => {
+    // 25 per POST stays under jacket's 16 KB body limit. A failed batch is dropped.
+    while (buffer.length) {
+      fetch(`${JACKET_URL}/e`, {
+        method: 'POST', body: JSON.stringify(buffer.splice(0, 25)), signal: AbortSignal.timeout(2000),
+        headers: { authorization: `Bearer ${JACKET_TOKEN}`, 'content-type': 'application/json' },
+      }).catch(() => {});
+    }
+  }, 5000).unref();
+}
+
+export function withJacket<A extends [Request, ...unknown[]]>(handler: (...args: A) => Response | Promise<Response>) {
+  if (!JACKET_URL) return handler;
+  return async (...args: A) => {
+    const start = performance.now();
+    const response = await handler(...args); // duration is time to headers, not to the end of a streamed body
+    const path = new URL(args[0].url).pathname;
+    if (!skip.has(path) && buffer.length < 500) {
+      buffer.push({
+        ts: Date.now(), method: args[0].method, route: path, status: response.status,
+        durationMs: performance.now() - start, ua: (args[0].headers.get('user-agent') ?? '').slice(0, 256),
+      });
+    }
+    return response;
+  };
+}
+```
+
 ## Deploy
 
 Same pattern as collections: a git checkout in `/opt/jacket`, a systemd unit running `npm start`, settings in
