@@ -31,7 +31,7 @@ One file per ticket in [tickets/](tickets/).
 | [DASH-2](tickets/DASH-2.md) | P2 | Dashboard | Pages and Device sections | done |
 | [DASH-3](tickets/DASH-3.md) | P2 | Dashboard | API section: count, error rate, p50 / p95 | ready to deploy |
 | [DASH-4](tickets/DASH-4.md) | P2 | Dashboard | Bots section | done |
-| [INT-3](tickets/INT-3.md) | P2 | Integration | money-mosaic-vibe: script tag + middleware (hairpin NAT check) | open |
+| [INT-3](tickets/INT-3.md) | P2 | Integration | money-mosaic-vibe: script tag + middleware (hairpin NAT check) | ready to deploy |
 | [INT-4](tickets/INT-4.md) | P2 | Integration | scuffed-dnd: script tag + TanStack Start middleware | open |
 | [INT-5](tickets/INT-5.md) | P2 | Integration | swap and portfolio: script tag only | ready to deploy |
 | [INT-6](tickets/INT-6.md) | P3 | Integration | nye-quiz: script tag, only if it goes live | open |

@@ -27,6 +27,23 @@ That only works if the router supports NAT loopback (DESIGN.md § Check before r
 ## Acceptance criteria
 
 - [ ] From a LAN device, `https://jacket.domain.com/s.js` loads (hairpin NAT check, result noted here).
-- [ ] A page view and an API call from money-mosaic land in jacket.
-- [ ] Health checks are not recorded.
-- [ ] Transaction data never leaves the app: only route templates, never paths with IBANs or amounts.
+- [ ] A page view and an API call from money-mosaic land in jacket. (API half checked against a local jacket:
+      `/api/categories/:id` 200 and others landed. Page view left for the deploy: the served page carries the tag)
+- [x] Health checks are not recorded. (`/api/health` added no row; covered by `jacket.spec.ts`)
+- [x] Transaction data never leaves the app: only route templates, never paths with IBANs or amounts.
+      (`jacket.spec.ts` against the real app; it fails with the README fallback, which sends
+      `/api/transactions/BE68539007547034`)
+
+## Notes
+
+- Done in money-mosaic-vibe as TICKET-SRV-24 (`a642e83c`, branch `feature/v3-server-accounts`: the server only
+  exists there). `server/src/middleware/jacket.ts` on `/api` and `/mcp`, mounted first.
+- The copy differs from README § Backend middleware: an unmatched request sends `/(unknown)`, never the path. A
+  401 from `requireAuth` or a 404 leaves `req.route` unset; an error passed to `next()` keeps `req.route` but
+  resets `req.baseUrl` to `""`, so the README version would send `/:id` there. That last case also affects the
+  README snippet and collections' copy (wrong label only, no leak, since collections sends raw paths anyway).
+- The script tag is not in `src/index.html`: the server's SPA fallback (`mountStaticSite`) adds it before
+  `</head>` when `JACKET_URL` is set, so the Angular build carries no domain and `ng serve` never gets it.
+- Left for the deploy: `JACKET_URL` / `JACKET_TOKEN` in `/etc/money-mosaic-server.env` (the unit now reads it),
+  a `money-mosaic` entry (origin `http://<server>:4300` + token) in `sites.json`, the hairpin NAT check. If
+  hairpin NAT fails, `JACKET_URL=http://<lan-ip>:8101` also moves the script tag there.
