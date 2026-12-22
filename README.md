@@ -16,6 +16,12 @@ npm start        # node src/main.ts
 npm run check    # tsc + node --test
 ```
 
+## Page views
+
+`<script defer src="https://jacket.domain.com/s.js"></script>` in the site's `<head>`, production only. When a
+path segment is a secret or an id (`/display/<token>`), list the prefixes in front of it:
+`data-mask="/display/,/remote/"` sends `/display/:id`.
+
 ## Backend middleware
 
 A backend reports its API calls with one pasted file and two env vars, no shared package. Add the site to
@@ -158,6 +164,15 @@ subnet):
 
 ```bash
 sudo ufw allow from 192.168.1.0/24 to any port 8100 proto tcp
+```
+
+**LAN-only sites** (an app at `http://192.168.1.x:port`, no public domain): their browsers would need NAT loopback
+to reach `jacket.domain.com`. Instead, set `PUBLIC_HOST=0.0.0.0` in `/etc/jacket.env`, open 8101 to the LAN only,
+and give those apps `JACKET_URL=http://<jacket's LAN IP>:8101`. Caddy still reaches `127.0.0.1:8101`, and the router
+forwards nothing to 8101. Direct requests carry no `X-Forwarded-For`, so the rate limit keys on the socket address.
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 8101 proto tcp
 ```
 
 **Updates**: `cd /opt/jacket && sudo -u jacket git pull && sudo -u jacket npm ci && sudo -u jacket npm run build &&
