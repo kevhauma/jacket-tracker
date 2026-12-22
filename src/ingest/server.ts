@@ -49,6 +49,33 @@ export function createIngest({ db, sites, now = Date.now }: Deps): Handler {
     send(res, 204);
   }
 
+  async function apiEvents(req: IncomingMessage, res: ServerResponse, authorization: string) {
+    const site = sites.byToken(/^Bearer (.+)$/.exec(authorization)?.[1] ?? '');
+    if (!site) return send(res, 401);
+    const body = await readBody(req);
+    if (body === undefined) return send(res, 413);
+    const entries = parseApiBatch(body);
+    if (!entries) return send(res, 400);
+    db.exec('BEGIN');
+    try {
+      for (const e of entries) {
+        const parsed = parseUa(e.ua);
+        if ('bot' in parsed) insertBotHit.run(day(e.ts), site, parsed.bot, e.route);
+        else {
+          insertEvent.run({
+            ...blank, ts: e.ts, site, type: 'api', path: e.route,
+            method: e.method, status: e.status, duration_ms: e.durationMs,
+          });
+        }
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    send(res, 204);
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse) {
     const path = (req.url ?? '').split('?')[0];
     if (req.method === 'GET' && path === '/s.js') {
@@ -57,7 +84,8 @@ export function createIngest({ db, sites, now = Date.now }: Deps): Handler {
     }
     if (req.method === 'GET' && path === '/healthz') return send(res, 200);
     if (req.method !== 'POST' || path !== '/e') return send(res, 404);
-    return pageView(req, res);
+    const { authorization } = req.headers;
+    return authorization === undefined ? pageView(req, res) : apiEvents(req, res, authorization);
   }
 
   return (req, res) => {
@@ -107,6 +135,11 @@ function rateLimiter(limit: number, now: () => number) {
 
 const stripQuery = (path: string) => path.split(/[?#]/)[0]!.slice(0, maxText);
 
+const idSegment = /^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
+
+export const normaliseRoute = (route: string) =>
+  stripQuery(route).split('/').map(segment => (idSegment.test(segment) ? ':id' : segment)).join('/');
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -143,4 +176,32 @@ function parsePageView(body: string) {
     viewport_h: size(v.vh),
     lang: typeof v.lang === 'string' ? v.lang.slice(0, 35) : null,
   };
+}
+
+type ApiEvent = { ts: number; method: string; route: string; status: number; durationMs: number; ua: string };
+
+/** The batch, or undefined when any entry is malformed (the whole batch is rejected). */
+function parseApiBatch(body: string): ApiEvent[] | undefined {
+  const batch = parseJson(body);
+  if (!Array.isArray(batch)) return undefined;
+  const entries = batch.map((e: unknown) => {
+    if (
+      !isRecord(e) ||
+      !Number.isInteger(e.ts) || (e.ts as number) <= 0 ||
+      typeof e.method !== 'string' || !/^[A-Za-z]{1,10}$/.test(e.method) ||
+      typeof e.route !== 'string' || !e.route.startsWith('/') ||
+      !Number.isInteger(e.status) || (e.status as number) < 100 || (e.status as number) > 599 ||
+      typeof e.durationMs !== 'number' || !Number.isFinite(e.durationMs) || e.durationMs < 0 ||
+      (e.ua !== undefined && typeof e.ua !== 'string')
+    ) return undefined;
+    return {
+      ts: e.ts as number,
+      method: e.method.toUpperCase(),
+      route: normaliseRoute(e.route),
+      status: e.status as number,
+      durationMs: Math.round(e.durationMs),
+      ua: ((e.ua as string | undefined) ?? '').slice(0, maxText),
+    };
+  });
+  return entries.every(e => e !== undefined) ? entries : undefined;
 }

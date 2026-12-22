@@ -27,8 +27,8 @@ Nothing exists.
 
 ## Acceptance criteria
 
-- [ ] A valid batch of 3 lands as 3 rows; a wrong token gets 401 and stores nothing.
-- [ ] A malformed entry rejects the whole batch with 400 (no half-written batch).
-- [ ] `/api/items/42`, `/api/items/3f2a…uuid`, `/api/items/abcdef0123456789` all store as `/api/items/:id`.
-- [ ] `/api/items/:id` sent by Express is stored unchanged.
-- [ ] Token comparison is constant-time (`crypto.timingSafeEqual`).
+- [x] A valid batch of 3 lands as 3 rows; a wrong token gets 401 and stores nothing.
+- [x] A malformed entry rejects the whole batch with 400 (no half-written batch).
+- [x] `/api/items/42`, `/api/items/3f2a…uuid`, `/api/items/abcdef0123456789` all store as `/api/items/:id`.
+- [x] `/api/items/:id` sent by Express is stored unchanged.
+- [x] Token comparison is constant-time (`crypto.timingSafeEqual`).
