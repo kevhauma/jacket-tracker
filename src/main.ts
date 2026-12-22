@@ -18,5 +18,5 @@ setInterval(() => prune(db), 24 * 60 * 60 * 1000);
 const listen = (handler: RequestListener, port: string, host: string, label: string) =>
   createServer(handler).listen(Number(port), host, () => console.log(`${label} listening on ${host}:${port}`));
 
-listen(createIngest(), PUBLIC_PORT, PUBLIC_HOST, 'public (ingest)');
+listen(createIngest({ db, sites }), PUBLIC_PORT, PUBLIC_HOST, 'public (ingest)');
 listen(createDashboard(), PRIVATE_PORT, '0.0.0.0', 'private (dashboard)');

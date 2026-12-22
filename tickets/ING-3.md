@@ -31,13 +31,13 @@ Nothing exists.
 
 ## Acceptance criteria
 
-- [ ] A page view from a known origin lands as one `events` row with `type = 'page'`.
-- [ ] Unknown origin, `localhost` origin and a missing origin are dropped.
-- [ ] `/a?token=x#y` is stored as `/a`; a referrer with a query is stored without it.
-- [ ] A 17 KB body gets 413 and nothing is stored.
-- [ ] The 61st event in a minute from one IP is dropped; another IP is not affected.
-- [ ] Two quick `pushState` calls to the same path do not record two views (dedupe on same path).
-- [ ] `s.js` is under 1 KB and served with a short cache (e.g. `max-age=3600`).
+- [x] A page view from a known origin lands as one `events` row with `type = 'page'`.
+- [x] Unknown origin, `localhost` origin and a missing origin are dropped.
+- [x] `/a?token=x#y` is stored as `/a`; a referrer with a query is stored without it.
+- [x] A 17 KB body gets 413 and nothing is stored.
+- [x] The 61st event in a minute from one IP is dropped; another IP is not affected.
+- [x] Two quick `pushState` calls to the same path do not record two views (dedupe on same path).
+- [x] `s.js` is under 1 KB and served with a short cache (e.g. `max-age=3600`).
 
 ## Notes
 
