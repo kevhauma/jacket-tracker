@@ -67,3 +67,10 @@ polyline.series-api { stroke: var(--api); }
 .bars th:last-child, .bars td:last-child { text-align: right; width: 6em; }
 .bars td, .bars th { padding: 4px 8px; border-bottom: 1px solid var(--line); }
 .bars td:first-child { background: linear-gradient(to right, var(--bar) var(--bar-width), transparent 0); overflow-wrap: anywhere; }
+
+.routes td:not(:first-child), .routes th:not(:first-child) { text-align: right; width: auto; white-space: nowrap; }
+.routes td:first-child { background: none; }
+.routes th button { border: 0; padding: 0; background: none; color: inherit; font-weight: inherit; cursor: pointer; }
+.routes th[aria-sort] button::after { content: ' ↓'; }
+.routes th[aria-sort='ascending'] button::after { content: ' ↑'; }
+.scroll { overflow-x: auto; }

@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { type ReactNode, StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Device, Pages, Summary } from '../../src/dashboard/server.ts';
+import type { Device, Pages, Routes, Summary } from '../../src/dashboard/server.ts';
 import { BarTable, LineChart } from './charts.tsx';
 import './style.css';
 
@@ -38,6 +38,7 @@ function App() {
   const summary = useApi<Summary>('/api/summary', query);
   const pages = useApi<Pages>('/api/pages', query);
   const device = useApi<Device>('/api/device', query);
+  const routes = useApi<Routes>('/api/routes', query);
   const showSite = site === 'all';
 
   return (
@@ -94,6 +95,15 @@ function App() {
             </div>
           ))}
         </Section>
+        <Section id="api" title="API" data={routes}>
+          {r => (r.routes.length === 0 ? <p className="note">No API calls in this range.</p> : (
+            <>
+              <LineChart labels={r.points.map(point => bucketLabel(r.bucket, point.ts))}
+                series={[{ label: 'API calls', className: 'series-api', values: r.points.map(point => point.api) }]} />
+              <div className="scroll"><RouteTable routes={r.routes} showSite={showSite} /></div>
+            </>
+          ))}
+        </Section>
       </main>
     </>
   );
@@ -103,6 +113,51 @@ const deviceLists = [
   ['browser', 'Browser'], ['os', 'OS'], ['device', 'Device type'],
   ['screen', 'Screen'], ['viewport', 'Viewport'], ['lang', 'Language'],
 ] as const;
+
+type Route = Routes['routes'][number];
+const percent = (part: number, whole: number) => (part / whole).toLocaleString([], { style: 'percent', maximumFractionDigits: 1 });
+const routeColumns: { label: string; value: (r: Route) => number }[] = [
+  { label: 'Count', value: r => r.count },
+  { label: '4xx', value: r => r.clientErrors / r.count },
+  { label: '5xx', value: r => r.serverErrors / r.count },
+  { label: 'p50 ms', value: r => r.p50 },
+  { label: 'p95 ms', value: r => r.p95 },
+];
+
+/** Per (method, route): count, error rates and latency; a column header sorts by it, again to flip. */
+function RouteTable({ routes, showSite }: { routes: Route[]; showSite: boolean }) {
+  const [sort, setSort] = useState({ column: 0, descending: true });
+  const key = routeColumns[sort.column]!.value;
+  const sorted = routes.toSorted((a, b) => (sort.descending ? key(b) - key(a) : key(a) - key(b)));
+  return (
+    <table className="bars routes">
+      <thead>
+        <tr>
+          <th scope="col">Route</th>
+          {routeColumns.map((column, i) => (
+            <th key={column.label} scope="col" aria-sort={i === sort.column ? (sort.descending ? 'descending' : 'ascending') : undefined}>
+              <button type="button" onClick={() => setSort({ column: i, descending: i === sort.column ? !sort.descending : true })}>
+                {column.label}
+              </button>
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {sorted.map(r => (
+          <tr key={`${r.site} ${r.method} ${r.route}`}>
+            <td>{showSite && `${r.site} `}<b>{r.method}</b> {r.route}</td>
+            <td>{r.count.toLocaleString()}</td>
+            <td>{percent(r.clientErrors, r.count)}</td>
+            <td className={r.serverErrors ? 'error' : undefined}>{percent(r.serverErrors, r.count)}</td>
+            <td>{r.p50.toLocaleString()}</td>
+            <td>{r.p95.toLocaleString()}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
 
 function useApi<T>(path: string, query: string): T | Error | undefined {
   const [data, setData] = useState<T | Error>();

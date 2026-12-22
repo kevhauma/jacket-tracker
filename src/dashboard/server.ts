@@ -27,10 +27,15 @@ export type Pages = Series & {
   pages: { site: string; path: string; views: number }[];
   referrers: { referrer: string; views: number }[];
 };
+export type Routes = Series & {
+  routes: { site: string; method: string; route: string; count: number; clientErrors: number; serverErrors: number; p50: number; p95: number }[];
+};
 const deviceLists = ['browser', 'os', 'device', 'screen', 'viewport', 'lang'] as const;
 export type Device = { views: number } & Record<(typeof deviceLists)[number], Top>;
 
 // `:site = 'all'` keeps one statement for both views; every value is a bound parameter.
+// `+site` in GROUP BY / PARTITION BY: walking the (site, ts) index for the grouping costs a table lookup per row,
+// about 8x slower than one sequential scan over a 12-month range.
 const inRange = `ts >= :from AND ts < :to AND (:site = 'all' OR site = :site)`;
 // Fixed SQL per device list, never built from the request.
 const deviceColumns: Record<(typeof deviceLists)[number], string> = {
@@ -48,10 +53,10 @@ export function createDashboard({ db, sites, staticDir = builtDir }: Deps) {
     WHERE ${inRange} GROUP BY i, type`);
   const bySiteQuery = db.prepare(`
     SELECT site, SUM(type = 'page') AS page, SUM(type = 'api') AS api FROM events
-    WHERE ${inRange} GROUP BY site ORDER BY COUNT(*) DESC, site`);
+    WHERE ${inRange} GROUP BY +site ORDER BY COUNT(*) DESC, site`);
   const topPagesQuery = db.prepare(`
     SELECT site, path, COUNT(*) AS views FROM events WHERE type = 'page' AND ${inRange}
-    GROUP BY site, path ORDER BY views DESC, site, path LIMIT 20`);
+    GROUP BY +site, path ORDER BY views DESC, site, path LIMIT 20`);
   const topReferrersQuery = db.prepare(`
     SELECT referrer, COUNT(*) AS views FROM events
     WHERE type = 'page' AND ${inRange} AND referrer IS NOT NULL AND NOT own_referrer(site, referrer)
@@ -61,6 +66,18 @@ export function createDashboard({ db, sites, staticDir = builtDir }: Deps) {
     SELECT ${deviceColumns[list]} AS value, COUNT(*) AS views FROM events
     WHERE type = 'page' AND ${inRange} AND ${deviceColumns[list]} IS NOT NULL
     GROUP BY value ORDER BY views DESC, value LIMIT 10`)] as const);
+  // SQLite has no percentile function: nearest rank, the row at ceil(p × count) in duration order.
+  const routesQuery = db.prepare(`
+    WITH ranked AS (
+      SELECT site, method, path AS route, status, duration_ms,
+        ROW_NUMBER() OVER (PARTITION BY +site, method, path ORDER BY duration_ms) AS rank,
+        COUNT(*) OVER (PARTITION BY +site, method, path) AS n
+      FROM events WHERE type = 'api' AND ${inRange})
+    SELECT site, method, route, COUNT(*) AS count,
+      SUM(status BETWEEN 400 AND 499) AS clientErrors, SUM(status >= 500) AS serverErrors,
+      MAX(CASE WHEN rank = (50 * n + 99) / 100 THEN duration_ms END) AS p50,
+      MAX(CASE WHEN rank = (95 * n + 99) / 100 THEN duration_ms END) AS p95
+    FROM ranked GROUP BY site, method, route ORDER BY count DESC, site, route, method LIMIT 100`);
 
   /** Counts per bucket, hourly up to 2 days and daily beyond; empty buckets are 0. */
   function series(q: Query): Series {
@@ -84,6 +101,7 @@ export function createDashboard({ db, sites, staticDir = builtDir }: Deps) {
       views: viewsQuery.get(q)!.views as number,
       ...(Object.fromEntries(deviceQueries.map(([list, query]) => [list, query.all(q)])) as Record<(typeof deviceLists)[number], Top>),
     }),
+    '/api/routes': (q): Routes => ({ ...series(q), routes: routesQuery.all(q) as Routes['routes'] }),
   };
 
   function parseQuery(params: URLSearchParams): Query | string {

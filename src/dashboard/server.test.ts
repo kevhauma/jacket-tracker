@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { openDb } from '../db.ts';
-import { createDashboard, type Device, type Pages, type Summary } from './server.ts';
+import { createDashboard, type Device, type Pages, type Routes, type Summary } from './server.ts';
 
 const hour = 3_600_000;
 const from = Date.UTC(2026, 11, 1);
@@ -24,10 +24,13 @@ async function start(staticDir = mkdtempSync(join(tmpdir(), 'jacket-dist-'))) {
     VALUES (:ts, :site, 'page', :path, :referrer, :sw, :sh, :vw, :vh, :lang, :browser, :os, :device)`);
   type View = { referrer: string | null; sw: number | null } & Record<'sh' | 'vw' | 'vh', number> & Record<'lang' | 'browser' | 'os' | 'device', string>;
   const view: View = { referrer: null, sw: 1920, sh: 1080, vw: 1200, vh: 800, lang: 'en', browser: 'Chrome', os: 'Windows', device: 'desktop' };
+  const insertCall = db.prepare(`INSERT INTO events (ts, site, type, path, method, status, duration_ms) VALUES (?, ?, 'api', ?, ?, ?, ?)`);
   const get = async <T>(path: string) => (await (await fetch(`${base}${path}`)).json()) as T;
   return {
     base, db, get,
     add: (ts: number, site: string, type: string) => insert.run(ts, site, type),
+    addCall: (site: string, method: string, route: string, status: number, durationMs: number, ts = from) =>
+      insertCall.run(ts, site, route, method, status, durationMs),
     addView: (row: { ts: number; site: string; path: string } & Partial<View>) => insertView.run({ ...view, ...row }),
   };
 }
@@ -158,4 +161,28 @@ test('device: each list counts page views only, top first, with the total for sh
   const empty = await get<Device>(`/api/device?site=a&from=${from + hour}&to=${from + 2 * hour}`);
   assert.equal(empty.views, 0);
   assert.deepEqual(empty.browser, []);
+});
+
+test('routes: count, 4xx and 5xx apart, p50 / p95 by nearest rank', async () => {
+  const { get, addCall } = await start();
+  // Durations 1..100 in a shuffled order; statuses 1..10 are 3xx (success), 11..15 are 4xx, 16..17 are 5xx.
+  for (const d of Array.from({ length: 100 }, (_, i) => ((i * 37) % 100) + 1)) {
+    addCall('a', 'GET', '/api/items/:id', d <= 10 ? 304 : d <= 15 ? 404 : d <= 17 ? 500 : 200, d);
+  }
+  addCall('a', 'POST', '/api/items/:id', 201, 7); // another method: its own row
+  addCall('b', 'GET', '/api/items/:id', 200, 3); // another site: its own row
+  addCall('a', 'GET', '/api/items/:id', 200, 1, from - 1); // before the range
+
+  const range = `from=${from}&to=${from + hour}`;
+  const all = await get<Routes>(`/api/routes?site=all&${range}`);
+  assert.deepEqual(all.routes, [
+    { site: 'a', method: 'GET', route: '/api/items/:id', count: 100, clientErrors: 5, serverErrors: 2, p50: 50, p95: 95 },
+    { site: 'a', method: 'POST', route: '/api/items/:id', count: 1, clientErrors: 0, serverErrors: 0, p50: 7, p95: 7 },
+    { site: 'b', method: 'GET', route: '/api/items/:id', count: 1, clientErrors: 0, serverErrors: 0, p50: 3, p95: 3 },
+  ]);
+  assert.equal(all.points[0]!.api, 102);
+
+  const b = await get<Routes>(`/api/routes?site=b&${range}`);
+  assert.deepEqual(b.routes.map(r => r.site), ['b']);
+  assert.deepEqual((await get<Routes>(`/api/routes?site=a&from=${from + hour}&to=${from + 2 * hour}`)).routes, []);
 });
