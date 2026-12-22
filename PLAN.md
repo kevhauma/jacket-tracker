@@ -33,7 +33,7 @@ One file per ticket in [tickets/](tickets/).
 | [DASH-4](tickets/DASH-4.md) | P2 | Dashboard | Bots section | done |
 | [INT-3](tickets/INT-3.md) | P2 | Integration | money-mosaic-vibe: script tag + middleware (hairpin NAT check) | open |
 | [INT-4](tickets/INT-4.md) | P2 | Integration | scuffed-dnd: script tag + TanStack Start middleware | open |
-| [INT-5](tickets/INT-5.md) | P2 | Integration | swap and portfolio: script tag only | open |
+| [INT-5](tickets/INT-5.md) | P2 | Integration | swap and portfolio: script tag only | ready to deploy |
 | [INT-6](tickets/INT-6.md) | P3 | Integration | nye-quiz: script tag, only if it goes live | open |
 
 ## Order (task list)
