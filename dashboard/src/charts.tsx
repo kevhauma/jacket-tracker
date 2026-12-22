@@ -31,8 +31,8 @@ export function LineChart({ series, labels }: { series: Series[]; labels: string
   );
 }
 
-/** A two-column table whose first cell carries a bar sized against the largest row. */
-export function BarTable({ head, rows }: { head: [string, string]; rows: { label: string; value: number }[] }) {
+/** A two-column table whose first cell carries a bar sized against the largest row; with `total`, values show as a share. */
+export function BarTable({ head, rows, total }: { head: [string, string]; rows: { label: string; value: number }[]; total?: number }) {
   const max = Math.max(1, ...rows.map(r => r.value));
   return (
     <table className="bars">
@@ -43,7 +43,9 @@ export function BarTable({ head, rows }: { head: [string, string]; rows: { label
         {rows.map(r => (
           <tr key={r.label}>
             <td style={{ '--bar-width': `${(r.value / max) * 100}%` } as CSSProperties}>{r.label}</td>
-            <td>{r.value.toLocaleString()}</td>
+            <td title={r.value.toLocaleString()}>
+              {total ? (r.value / total).toLocaleString([], { style: 'percent', maximumFractionDigits: 1 }) : r.value.toLocaleString()}
+            </td>
           </tr>
         ))}
       </tbody>

@@ -6,19 +6,30 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { openDb } from '../db.ts';
-import { createDashboard, type Summary } from './server.ts';
+import { createDashboard, type Device, type Pages, type Summary } from './server.ts';
 
 const hour = 3_600_000;
 const from = Date.UTC(2026, 11, 1);
 
 async function start(staticDir = mkdtempSync(join(tmpdir(), 'jacket-dist-'))) {
   const db = openDb(':memory:');
-  const server = createServer(createDashboard({ db, sites: { names: ['a', 'b'] }, staticDir }));
+  const origins: Record<string, string> = { 'https://a.test': 'a', 'https://b.test': 'b' };
+  const server = createServer(createDashboard({ db, sites: { names: ['a', 'b'], byOrigin: o => origins[o] }, staticDir }));
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const insert = db.prepare('INSERT INTO events (ts, site, type) VALUES (?, ?, ?)');
-  return { base, add: (ts: number, site: string, type: string) => insert.run(ts, site, type) };
+  const insertView = db.prepare(`
+    INSERT INTO events (ts, site, type, path, referrer, screen_w, screen_h, viewport_w, viewport_h, lang, browser, os, device)
+    VALUES (:ts, :site, 'page', :path, :referrer, :sw, :sh, :vw, :vh, :lang, :browser, :os, :device)`);
+  type View = { referrer: string | null; sw: number | null } & Record<'sh' | 'vw' | 'vh', number> & Record<'lang' | 'browser' | 'os' | 'device', string>;
+  const view: View = { referrer: null, sw: 1920, sh: 1080, vw: 1200, vh: 800, lang: 'en', browser: 'Chrome', os: 'Windows', device: 'desktop' };
+  const get = async <T>(path: string) => (await (await fetch(`${base}${path}`)).json()) as T;
+  return {
+    base, db, get,
+    add: (ts: number, site: string, type: string) => insert.run(ts, site, type),
+    addView: (row: { ts: number; site: string; path: string } & Partial<View>) => insertView.run({ ...view, ...row }),
+  };
 }
 
 test('GET /api/sites lists the sites from sites.json', async () => {
@@ -100,4 +111,51 @@ test('an unbuilt dashboard says how to build it', async () => {
   const res = await fetch(`${base}/`);
   assert.equal(res.status, 503);
   assert.match(await res.text(), /npm run build/);
+});
+
+test('pages: top pages and referrers match hand-written SQL; own-site referrers are hidden', async () => {
+  const { db, get, addView } = await start();
+  addView({ ts: from, site: 'a', path: '/', referrer: 'https://news.test/item' });
+  addView({ ts: from + 1, site: 'a', path: '/', referrer: 'https://a.test/other' }); // own site: hidden
+  addView({ ts: from + 2, site: 'a', path: '/x', referrer: 'https://b.test/' }); // another of my sites: kept
+  addView({ ts: from + 3, site: 'b', path: '/', referrer: 'https://news.test/item' });
+  addView({ ts: from + 4, site: 'b', path: '/', referrer: 'https://b.test/' }); // own site: hidden
+  addView({ ts: from - 1, site: 'a', path: '/old' }); // before the range
+
+  const range = `from=${from}&to=${from + 24 * hour}`;
+  const all = await get<Pages>(`/api/pages?site=all&${range}`);
+  const bySql = db.prepare(`SELECT site, path, COUNT(*) AS views FROM events WHERE type = 'page' AND ts >= ? AND ts < ?
+    GROUP BY site, path ORDER BY views DESC, site, path`).all(from, from + 24 * hour);
+  assert.deepEqual(all.pages, bySql.map(row => ({ ...row })));
+  assert.deepEqual(all.pages, [{ site: 'a', path: '/', views: 2 }, { site: 'b', path: '/', views: 2 }, { site: 'a', path: '/x', views: 1 }]);
+  assert.deepEqual(all.referrers, [{ referrer: 'https://news.test/item', views: 2 }, { referrer: 'https://b.test/', views: 1 }]);
+  assert.equal(all.points[0]!.page, 5);
+  assert.equal(all.points.length, 24);
+  assert.ok(all.points.slice(1).every(p => p.page === 0), 'empty buckets are 0, not gaps');
+
+  const a = await get<Pages>(`/api/pages?site=a&${range}`);
+  assert.deepEqual(a.pages, [{ site: 'a', path: '/', views: 2 }, { site: 'a', path: '/x', views: 1 }]);
+  assert.deepEqual(a.referrers, [{ referrer: 'https://b.test/', views: 1 }, { referrer: 'https://news.test/item', views: 1 }]);
+});
+
+test('device: each list counts page views only, top first, with the total for shares', async () => {
+  const { get, add, addView } = await start();
+  addView({ ts: from, site: 'a', path: '/' });
+  addView({ ts: from, site: 'a', path: '/' });
+  addView({ ts: from, site: 'b', path: '/', browser: 'Firefox', os: 'Linux', sw: 390, sh: 844, vw: 390, vh: 700, lang: 'nl-BE', device: 'mobile' });
+  addView({ ts: from, site: 'b', path: '/', browser: 'Firefox', sw: null }); // no screen size: left out of that list
+  add(from, 'a', 'api'); // not a page view
+
+  const device = await get<Device>(`/api/device?site=all&from=${from}&to=${from + hour}`);
+  assert.equal(device.views, 4);
+  assert.deepEqual(device.browser, [{ value: 'Chrome', views: 2 }, { value: 'Firefox', views: 2 }]);
+  assert.deepEqual(device.os, [{ value: 'Windows', views: 3 }, { value: 'Linux', views: 1 }]);
+  assert.deepEqual(device.device, [{ value: 'desktop', views: 3 }, { value: 'mobile', views: 1 }]);
+  assert.deepEqual(device.screen, [{ value: '1920×1080', views: 2 }, { value: '390×844', views: 1 }]);
+  assert.deepEqual(device.viewport, [{ value: '1200×800', views: 3 }, { value: '390×700', views: 1 }]);
+  assert.deepEqual(device.lang, [{ value: 'en', views: 3 }, { value: 'nl-BE', views: 1 }]);
+
+  const empty = await get<Device>(`/api/device?site=a&from=${from + hour}&to=${from + 2 * hour}`);
+  assert.equal(empty.views, 0);
+  assert.deepEqual(empty.browser, []);
 });

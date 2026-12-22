@@ -17,34 +17,73 @@ const contentTypes: Record<string, string> = {
 };
 
 type Query = { site: string; from: number; to: number };
-type Deps = { db: DatabaseSync; sites: Pick<Sites, 'names'>; staticDir?: string };
+type Deps = { db: DatabaseSync; sites: Pick<Sites, 'names' | 'byOrigin'>; staticDir?: string };
 
-export type Summary = {
-  bucket: number;
-  points: { ts: number; page: number; api: number }[];
-  bySite: { site: string; page: number; api: number }[];
+type Series = { bucket: number; points: { ts: number; page: number; api: number }[] };
+type Top = { value: string; views: number }[];
+
+export type Summary = Series & { bySite: { site: string; page: number; api: number }[] };
+export type Pages = Series & {
+  pages: { site: string; path: string; views: number }[];
+  referrers: { referrer: string; views: number }[];
+};
+const deviceLists = ['browser', 'os', 'device', 'screen', 'viewport', 'lang'] as const;
+export type Device = { views: number } & Record<(typeof deviceLists)[number], Top>;
+
+// `:site = 'all'` keeps one statement for both views; every value is a bound parameter.
+const inRange = `ts >= :from AND ts < :to AND (:site = 'all' OR site = :site)`;
+// Fixed SQL per device list, never built from the request.
+const deviceColumns: Record<(typeof deviceLists)[number], string> = {
+  browser: 'browser', os: 'os', device: 'device', lang: 'lang',
+  screen: `screen_w || '×' || screen_h`, viewport: `viewport_w || '×' || viewport_h`,
 };
 
 export function createDashboard({ db, sites, staticDir = builtDir }: Deps) {
   const root = resolve(staticDir) + sep;
-  // `:site = 'all'` keeps one statement for both views; every value is a bound parameter.
+  // A referrer from the event's own site is in-site navigation, not a source of visitors.
+  db.function('own_referrer', { deterministic: true }, (site, referrer) =>
+    Number(sites.byOrigin(URL.parse(String(referrer))?.origin ?? '') === site));
   const seriesQuery = db.prepare(`
     SELECT CAST((ts - :from) / :bucket AS INTEGER) AS i, type, COUNT(*) AS n FROM events
-    WHERE ts >= :from AND ts < :to AND (:site = 'all' OR site = :site) GROUP BY i, type`);
+    WHERE ${inRange} GROUP BY i, type`);
   const bySiteQuery = db.prepare(`
     SELECT site, SUM(type = 'page') AS page, SUM(type = 'api') AS api FROM events
-    WHERE ts >= :from AND ts < :to AND (:site = 'all' OR site = :site) GROUP BY site ORDER BY COUNT(*) DESC, site`);
+    WHERE ${inRange} GROUP BY site ORDER BY COUNT(*) DESC, site`);
+  const topPagesQuery = db.prepare(`
+    SELECT site, path, COUNT(*) AS views FROM events WHERE type = 'page' AND ${inRange}
+    GROUP BY site, path ORDER BY views DESC, site, path LIMIT 20`);
+  const topReferrersQuery = db.prepare(`
+    SELECT referrer, COUNT(*) AS views FROM events
+    WHERE type = 'page' AND ${inRange} AND referrer IS NOT NULL AND NOT own_referrer(site, referrer)
+    GROUP BY referrer ORDER BY views DESC, referrer LIMIT 20`);
+  const viewsQuery = db.prepare(`SELECT COUNT(*) AS views FROM events WHERE type = 'page' AND ${inRange}`);
+  const deviceQueries = deviceLists.map(list => [list, db.prepare(`
+    SELECT ${deviceColumns[list]} AS value, COUNT(*) AS views FROM events
+    WHERE type = 'page' AND ${inRange} AND ${deviceColumns[list]} IS NOT NULL
+    GROUP BY value ORDER BY views DESC, value LIMIT 10`)] as const);
 
-  // One endpoint per dashboard section; DASH-2..4 add theirs here.
+  /** Counts per bucket, hourly up to 2 days and daily beyond; empty buckets are 0. */
+  function series(q: Query): Series {
+    const bucket = q.to - q.from <= 2 * day ? hour : day;
+    const points = Array.from({ length: Math.ceil((q.to - q.from) / bucket) }, (_, i) => ({ ts: q.from + i * bucket, page: 0, api: 0 }));
+    for (const row of seriesQuery.all({ ...q, bucket }) as { i: number; type: 'page' | 'api'; n: number }[]) {
+      points[row.i]![row.type] = row.n;
+    }
+    return { bucket, points };
+  }
+
+  // One endpoint per dashboard section.
   const sections: Record<string, (q: Query) => unknown> = {
-    '/api/summary': (q): Summary => {
-      const bucket = q.to - q.from <= 2 * day ? hour : day;
-      const points = Array.from({ length: Math.ceil((q.to - q.from) / bucket) }, (_, i) => ({ ts: q.from + i * bucket, page: 0, api: 0 }));
-      for (const row of seriesQuery.all({ ...q, bucket }) as { i: number; type: 'page' | 'api'; n: number }[]) {
-        points[row.i]![row.type] = row.n;
-      }
-      return { bucket, points, bySite: bySiteQuery.all(q).map(row => ({ ...row })) as Summary['bySite'] };
-    },
+    '/api/summary': (q): Summary => ({ ...series(q), bySite: bySiteQuery.all(q) as Summary['bySite'] }),
+    '/api/pages': (q): Pages => ({
+      ...series(q),
+      pages: topPagesQuery.all(q) as Pages['pages'],
+      referrers: topReferrersQuery.all(q) as Pages['referrers'],
+    }),
+    '/api/device': (q): Device => ({
+      views: viewsQuery.get(q)!.views as number,
+      ...(Object.fromEntries(deviceQueries.map(([list, query]) => [list, query.all(q)])) as Record<(typeof deviceLists)[number], Top>),
+    }),
   };
 
   function parseQuery(params: URLSearchParams): Query | string {

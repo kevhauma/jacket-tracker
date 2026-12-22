@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
-import { StrictMode, useEffect, useState } from 'react';
+import { type ReactNode, StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Summary } from '../../src/dashboard/server.ts';
+import type { Device, Pages, Summary } from '../../src/dashboard/server.ts';
 import { BarTable, LineChart } from './charts.tsx';
 import './style.css';
 
@@ -23,22 +23,22 @@ const initialRange = initial.get('range');
 function App() {
   const [site, setSite] = useState(initial.get('site') ?? 'all');
   const [range, setRange] = useState<Range>(isRange(initialRange) ? initialRange : '7d');
-  const [sites, setSites] = useState<string[]>([]);
-  const [summary, setSummary] = useState<Summary | Error>();
-
-  useEffect(() => {
-    getJson<string[]>('/api/sites').then(setSites, setSummary);
-  }, []);
-
-  useEffect(() => {
-    history.replaceState(null, '', `?${new URLSearchParams({ site, range })}`);
+  const [sites, setSites] = useState<string[] | Error>([]);
+  // `to` is fixed when site or range changes, so every section reads the same window.
+  const query = useMemo(() => {
     const to = Date.now();
-    let current = true;
-    setSummary(undefined);
-    getJson<Summary>(`/api/summary?${new URLSearchParams({ site, from: String(to - ranges[range]), to: String(to) })}`)
-      .then(result => current && setSummary(result), (error: Error) => current && setSummary(error));
-    return () => void (current = false);
+    return String(new URLSearchParams({ site, from: String(to - ranges[range]), to: String(to) }));
   }, [site, range]);
+
+  useEffect(() => {
+    getJson<string[]>('/api/sites').then(setSites, setSites);
+  }, []);
+  useEffect(() => history.replaceState(null, '', `?${new URLSearchParams({ site, range })}`), [site, range]);
+
+  const summary = useApi<Summary>('/api/summary', query);
+  const pages = useApi<Pages>('/api/pages', query);
+  const device = useApi<Device>('/api/device', query);
+  const showSite = site === 'all';
 
   return (
     <>
@@ -48,7 +48,7 @@ function App() {
           Site{' '}
           <select value={site} onChange={e => setSite(e.target.value)}>
             <option value="all">All sites</option>
-            {sites.map(name => <option key={name} value={name}>{name}</option>)}
+            {Array.isArray(sites) && sites.map(name => <option key={name} value={name}>{name}</option>)}
           </select>
         </label>
         <div role="group" aria-label="Date range" className="ranges">
@@ -57,31 +57,77 @@ function App() {
           ))}
         </div>
       </header>
+      {sites instanceof Error && <p className="note error" role="alert">Could not load sites: {sites.message}</p>}
       <main>
-        <SummarySection summary={summary} />
+        <Section id="summary" title="Events" data={summary}>
+          {s => (s.bySite.length === 0 ? <p className="note">No events in this range.</p> : (
+            <>
+              <LineChart labels={s.points.map(p => bucketLabel(s.bucket, p.ts))} series={[
+                { label: 'Page views', className: 'series-page', values: s.points.map(p => p.page) },
+                { label: 'API calls', className: 'series-api', values: s.points.map(p => p.api) },
+              ]} />
+              <BarTable head={['Site', 'Events']} rows={s.bySite.map(row => ({ label: row.site, value: row.page + row.api }))} />
+            </>
+          ))}
+        </Section>
+        <Section id="pages" title="Pages" data={pages}>
+          {p => (p.pages.length === 0 ? <p className="note">No page views in this range.</p> : (
+            <>
+              <LineChart labels={p.points.map(point => bucketLabel(p.bucket, point.ts))}
+                series={[{ label: 'Page views', className: 'series-page', values: p.points.map(point => point.page) }]} />
+              <div className="grid">
+                <BarTable head={['Page', 'Views']}
+                  rows={p.pages.map(row => ({ label: showSite ? `${row.site} ${row.path}` : row.path, value: row.views }))} />
+                {p.referrers.length === 0 ? <p className="note">No outside referrers in this range.</p>
+                  : <BarTable head={['Referrer', 'Views']} rows={p.referrers.map(row => ({ label: row.referrer, value: row.views }))} />}
+              </div>
+            </>
+          ))}
+        </Section>
+        <Section id="device" title="Device" data={device}>
+          {d => (d.views === 0 ? <p className="note">No page views in this range.</p> : (
+            <div className="grid">
+              {deviceLists.map(([list, head]) => (
+                <BarTable key={list} head={[head, 'Share']} total={d.views}
+                  rows={d[list].map(row => ({ label: row.value, value: row.views }))} />
+              ))}
+            </div>
+          ))}
+        </Section>
       </main>
     </>
   );
 }
 
-function SummarySection({ summary }: { summary: Summary | Error | undefined }) {
-  if (summary === undefined) return <p className="note">Loading…</p>;
-  if (summary instanceof Error) return <p className="note error" role="alert">Could not load: {summary.message}</p>;
-  const total = summary.bySite.reduce((n, s) => n + s.page + s.api, 0);
-  if (total === 0) return <p className="note">No events in this range.</p>;
-  const format = (ts: number) =>
-    summary.bucket < day ? new Date(ts).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })
-      : new Date(ts).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+const deviceLists = [
+  ['browser', 'Browser'], ['os', 'OS'], ['device', 'Device type'],
+  ['screen', 'Screen'], ['viewport', 'Viewport'], ['lang', 'Language'],
+] as const;
+
+function useApi<T>(path: string, query: string): T | Error | undefined {
+  const [data, setData] = useState<T | Error>();
+  useEffect(() => {
+    let current = true;
+    setData(undefined);
+    getJson<T>(`${path}?${query}`).then(result => current && setData(result), (error: Error) => current && setData(error));
+    return () => void (current = false);
+  }, [path, query]);
+  return data;
+}
+
+function Section<T>({ id, title, data, children }: { id: string; title: string; data: T | Error | undefined; children: (data: T) => ReactNode }) {
   return (
-    <section aria-labelledby="summary">
-      <h2 id="summary">Events</h2>
-      <LineChart labels={summary.points.map(p => format(p.ts))} series={[
-        { label: 'Page views', className: 'series-page', values: summary.points.map(p => p.page) },
-        { label: 'API calls', className: 'series-api', values: summary.points.map(p => p.api) },
-      ]} />
-      <BarTable head={['Site', 'Events']} rows={summary.bySite.map(s => ({ label: s.site, value: s.page + s.api }))} />
+    <section aria-labelledby={id}>
+      <h2 id={id}>{title}</h2>
+      {data === undefined ? <p className="note">Loading…</p>
+        : data instanceof Error ? <p className="note error" role="alert">Could not load: {data.message}</p>
+        : children(data)}
     </section>
   );
 }
+
+const bucketLabel = (bucket: number, ts: number) =>
+  bucket < day ? new Date(ts).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+    : new Date(ts).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
