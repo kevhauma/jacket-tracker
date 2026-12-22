@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { type ReactNode, StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Device, Pages, Routes, Summary } from '../../src/dashboard/server.ts';
+import type { Bots, Device, Pages, Routes, Summary } from '../../src/dashboard/server.ts';
 import { BarTable, LineChart } from './charts.tsx';
 import './style.css';
 
@@ -39,6 +39,7 @@ function App() {
   const pages = useApi<Pages>('/api/pages', query);
   const device = useApi<Device>('/api/device', query);
   const routes = useApi<Routes>('/api/routes', query);
+  const bots = useApi<Bots>('/api/bots', query);
   const showSite = site === 'all';
 
   return (
@@ -104,6 +105,9 @@ function App() {
             </>
           ))}
         </Section>
+        <Section id="bots" title="Bots" data={bots}>
+          {b => <BotList data={b} showSite={showSite} />}
+        </Section>
       </main>
     </>
   );
@@ -156,6 +160,31 @@ function RouteTable({ routes, showSite }: { routes: Route[]; showSite: boolean }
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** Top bots; the chosen one's top paths below. */
+function BotList({ data, showSite }: { data: Bots; showSite: boolean }) {
+  const [chosen, setChosen] = useState<string>();
+  const bot = data.bots.find(b => b.bot === chosen) ?? data.bots[0];
+  const days = data.firstDay === data.lastDay ? data.firstDay : `${data.firstDay} to ${data.lastDay}`;
+  return (
+    <>
+      <p className="note">
+        Daily counts, whole UTC days {days}. Bots that fetch the HTML only run no script and are not counted.
+      </p>
+      {!bot ? <p className="note">No bot hits in this range.</p> : (
+        <div className="grid">
+          <BarTable head={['Bot', 'Hits']} rows={data.bots.map(b => ({
+            key: b.bot,
+            value: b.hits,
+            label: <button type="button" className="link" aria-pressed={b === bot} onClick={() => setChosen(b.bot)}>{b.bot}</button>,
+          }))} />
+          <BarTable head={[`${bot.bot} paths`, 'Hits']}
+            rows={bot.paths.map(p => ({ label: showSite ? `${p.site} ${p.path}` : p.path, value: p.hits }))} />
+        </div>
+      )}
+    </>
   );
 }
 

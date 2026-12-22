@@ -74,3 +74,5 @@ polyline.series-api { stroke: var(--api); }
 .routes th[aria-sort] button::after { content: ' ↓'; }
 .routes th[aria-sort='ascending'] button::after { content: ' ↑'; }
 .scroll { overflow-x: auto; }
+.link { border: 0; padding: 0; background: none; text-align: left; cursor: pointer; }
+.link[aria-pressed='true'] { font-weight: 600; text-decoration: underline; }

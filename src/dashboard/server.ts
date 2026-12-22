@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { day as utcDay } from '../db.ts';
 import type { Sites } from '../sites.ts';
 
 const hour = 3_600_000;
@@ -29,6 +30,11 @@ export type Pages = Series & {
 };
 export type Routes = Series & {
   routes: { site: string; method: string; route: string; count: number; clientErrors: number; serverErrors: number; p50: number; p95: number }[];
+};
+export type Bots = {
+  firstDay: string;
+  lastDay: string;
+  bots: { bot: string; hits: number; paths: { site: string; path: string; hits: number }[] }[];
 };
 const deviceLists = ['browser', 'os', 'device', 'screen', 'viewport', 'lang'] as const;
 export type Device = { views: number } & Record<(typeof deviceLists)[number], Top>;
@@ -78,6 +84,16 @@ export function createDashboard({ db, sites, staticDir = builtDir }: Deps) {
       MAX(CASE WHEN rank = (50 * n + 99) / 100 THEN duration_ms END) AS p50,
       MAX(CASE WHEN rank = (95 * n + 99) / 100 THEN duration_ms END) AS p95
     FROM ranked GROUP BY site, method, route ORDER BY count DESC, site, route, method LIMIT 100`);
+  // bot_hits holds daily counts (UTC days), never raw rows: a range covers every day it touches.
+  const inDays = `day BETWEEN :firstDay AND :lastDay AND (:site = 'all' OR site = :site)`;
+  const topBotsQuery = db.prepare(`
+    SELECT bot, SUM(hits) AS hits FROM bot_hits WHERE ${inDays} GROUP BY bot ORDER BY hits DESC, bot LIMIT 20`);
+  const botPathsQuery = db.prepare(`
+    SELECT bot, site, path, hits FROM (
+      SELECT bot, site, path, SUM(hits) AS hits,
+        ROW_NUMBER() OVER (PARTITION BY bot ORDER BY SUM(hits) DESC, site, path) AS rank
+      FROM bot_hits WHERE ${inDays} GROUP BY bot, site, path)
+    WHERE rank <= 10 ORDER BY rank`);
 
   /** Counts per bucket, hourly up to 2 days and daily beyond; empty buckets are 0. */
   function series(q: Query): Series {
@@ -102,6 +118,13 @@ export function createDashboard({ db, sites, staticDir = builtDir }: Deps) {
       ...(Object.fromEntries(deviceQueries.map(([list, query]) => [list, query.all(q)])) as Record<(typeof deviceLists)[number], Top>),
     }),
     '/api/routes': (q): Routes => ({ ...series(q), routes: routesQuery.all(q) as Routes['routes'] }),
+    '/api/bots': (q): Bots => {
+      const days = { site: q.site, firstDay: utcDay(q.from), lastDay: utcDay(q.to - 1) };
+      const paths = Object.groupBy(botPathsQuery.all(days) as (Bots['bots'][number]['paths'][number] & { bot: string })[], row => row.bot);
+      const bots = (topBotsQuery.all(days) as { bot: string; hits: number }[])
+        .map(({ bot, hits }) => ({ bot, hits, paths: paths[bot]!.map(({ site, path, hits }) => ({ site, path, hits })) }));
+      return { firstDay: days.firstDay, lastDay: days.lastDay, bots };
+    },
   };
 
   function parseQuery(params: URLSearchParams): Query | string {

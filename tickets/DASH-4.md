@@ -20,5 +20,12 @@ Shell and read API from [DASH-1](DASH-1.md).
 
 ## Acceptance criteria
 
-- [ ] Sums match `bot_hits` for the range (test with fixture rows).
-- [ ] The section notes that bots fetching HTML only are not counted.
+- [x] Sums match `bot_hits` for the range (test with fixture rows).
+- [x] The section notes that bots fetching HTML only are not counted.
+
+## Notes
+
+- `GET /api/bots`: top 20 bots, each with its top 10 `(site, path)` rows; the first bot's paths show until another
+  is clicked.
+- `bot_hits` is per UTC day, so a range reads every day it touches (`firstDay` to `lastDay`, shown in the section):
+  the 24 h view covers two days. A `to` at exactly midnight does not pull in the day after.

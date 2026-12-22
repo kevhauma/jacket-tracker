@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { openDb } from '../db.ts';
-import { createDashboard, type Device, type Pages, type Routes, type Summary } from './server.ts';
+import { createDashboard, type Bots, type Device, type Pages, type Routes, type Summary } from './server.ts';
 
 const hour = 3_600_000;
 const from = Date.UTC(2026, 11, 1);
@@ -185,4 +185,34 @@ test('routes: count, 4xx and 5xx apart, p50 / p95 by nearest rank', async () => 
   const b = await get<Routes>(`/api/routes?site=b&${range}`);
   assert.deepEqual(b.routes.map(r => r.site), ['b']);
   assert.deepEqual((await get<Routes>(`/api/routes?site=a&from=${from + hour}&to=${from + 2 * hour}`)).routes, []);
+});
+
+test('bots: sums match bot_hits for the days the range touches; each bot has its top paths', async () => {
+  const { db, get } = await start();
+  const hit = db.prepare('INSERT INTO bot_hits (day, site, bot, path, hits) VALUES (?, ?, ?, ?, ?)');
+  hit.run('2026-12-01', 'a', 'Googlebot', '/', 5);
+  hit.run('2026-12-02', 'a', 'Googlebot', '/', 2);
+  hit.run('2026-12-02', 'a', 'Googlebot', '/x', 4);
+  hit.run('2026-12-02', 'b', 'Googlebot', '/', 1);
+  hit.run('2026-12-01', 'b', 'GPTBot', '/blog', 3);
+  hit.run('2026-11-30', 'a', 'Googlebot', '/', 100); // the day before the range
+  hit.run('2026-12-03', 'a', 'GPTBot', '/', 100); // the day `to` falls on, when `to` is midnight: excluded
+
+  const all = await get<Bots>(`/api/bots?site=all&from=${from}&to=${from + 48 * hour}`);
+  const bySql = db.prepare(`SELECT bot, SUM(hits) AS hits FROM bot_hits WHERE day BETWEEN '2026-12-01' AND '2026-12-02'
+    GROUP BY bot ORDER BY hits DESC`).all();
+  assert.deepEqual(all.bots.map(({ bot, hits }) => ({ bot, hits })), bySql.map(row => ({ ...row })));
+  assert.deepEqual(all, {
+    firstDay: '2026-12-01',
+    lastDay: '2026-12-02',
+    bots: [
+      { bot: 'Googlebot', hits: 12, paths: [{ site: 'a', path: '/', hits: 7 }, { site: 'a', path: '/x', hits: 4 }, { site: 'b', path: '/', hits: 1 }] },
+      { bot: 'GPTBot', hits: 3, paths: [{ site: 'b', path: '/blog', hits: 3 }] },
+    ],
+  });
+
+  // A range inside one day still reads that whole day.
+  const b = await get<Bots>(`/api/bots?site=b&from=${from + 25 * hour}&to=${from + 26 * hour}`);
+  assert.deepEqual(b.bots, [{ bot: 'Googlebot', hits: 1, paths: [{ site: 'b', path: '/', hits: 1 }] }]);
+  assert.deepEqual((await get<Bots>(`/api/bots?site=a&from=${from + 72 * hour}&to=${from + 96 * hour}`)).bots, []);
 });
