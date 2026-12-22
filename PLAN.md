@@ -27,7 +27,7 @@ One file per ticket in [tickets/](tickets/).
 | [INF-2](tickets/INF-2.md) | P1 | Infra | Deploy: systemd, Caddy, firewall | ready to deploy |
 | [INT-1](tickets/INT-1.md) | P1 | Integration | Backend middleware snippets in README | done |
 | [INT-2](tickets/INT-2.md) | P1 | Integration | collections: script tag + middleware | ready to deploy |
-| [DASH-1](tickets/DASH-1.md) | P1 | Dashboard | Read API + dashboard shell (site picker, date range) | open |
+| [DASH-1](tickets/DASH-1.md) | P1 | Dashboard | Read API + dashboard shell (site picker, date range) | done |
 | [DASH-2](tickets/DASH-2.md) | P2 | Dashboard | Pages and Device sections | open |
 | [DASH-3](tickets/DASH-3.md) | P2 | Dashboard | API section: count, error rate, p50 / p95 | open |
 | [DASH-4](tickets/DASH-4.md) | P2 | Dashboard | Bots section | open |

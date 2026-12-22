@@ -27,7 +27,16 @@ Nothing exists.
 
 ## Acceptance criteria
 
-- [ ] `http://<lan-ip>:8100/` loads the dashboard; reload keeps site and range.
-- [ ] The read API rejects a bad `from` / `to` with 400 and never builds SQL by string concatenation.
-- [ ] Empty data shows an empty state, not an error.
-- [ ] The read API is not reachable on the public port.
+- [x] `http://<lan-ip>:8100/` loads the dashboard; reload keeps site and range. (Checked locally on the private
+      port: site and range are in the query, read back on load)
+- [x] The read API rejects a bad `from` / `to` with 400 and never builds SQL by string concatenation.
+- [x] Empty data shows an empty state, not an error.
+- [x] The read API is not reachable on the public port.
+
+## Notes
+
+- The shell's own section is an **Events** summary (`GET /api/summary`: page views and API calls over time, events per
+  site), which also puts the line chart and the bar table to use. DASH-2..4 add their endpoints to `sections` in
+  `src/dashboard/server.ts`.
+- Buckets: hourly up to 2 days, daily beyond. Ranges over 400 days are refused. The site name `all` is reserved in
+  `sites.json`.

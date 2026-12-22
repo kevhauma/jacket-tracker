@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 export type Sites = {
+  names: string[];
   byOrigin(origin: string): string | undefined;
   byToken(token: string): string | undefined;
 };
@@ -21,6 +22,7 @@ export function loadSites(file: string): Sites {
   const origins = new Map(sites.flatMap(site => site.origins.map(origin => [origin, site.name] as const)));
   const tokens = sites.flatMap(site => (site.token ? [{ name: site.name, digest: sha256(site.token) }] : []));
   return {
+    names: sites.map(site => site.name),
     byOrigin: origin => origins.get(origin),
     byToken(token) {
       // Hashing gives equal lengths; the loop never exits early, so timing says nothing about which site.
@@ -40,6 +42,7 @@ function validate(raw: unknown, file: string): Site[] {
   return (raw as unknown[]).map((entry, i) => {
     const site = entry as Partial<Site>;
     if (typeof site.name !== 'string' || site.name === '') fail(`entry ${i}: name must be a non-empty string`);
+    if (site.name === 'all') fail(`entry ${i}: "all" is reserved for the dashboard's every-site view`);
     if (!Array.isArray(site.origins) || !site.origins.every(isOrigin)) {
       fail(`entry ${i}: origins must be an array of origins like "https://example.com" (no path, no trailing slash)`);
     }

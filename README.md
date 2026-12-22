@@ -10,6 +10,7 @@ One Node process, two ports:
 
 ```bash
 npm ci
+npm run build    # the dashboard, into dashboard/dist (served on the private port)
 mkdir -p data && echo '[{"name":"local","origins":["http://localhost:5173"]}]' > data/sites.json
 npm start        # node src/main.ts
 npm run check    # tsc + node --test
@@ -128,7 +129,7 @@ One-time setup:
 ```bash
 sudo useradd --system --home-dir /opt/jacket --shell /usr/sbin/nologin jacket
 sudo git clone <jacket repo> /opt/jacket && sudo chown -R jacket:jacket /opt/jacket
-cd /opt/jacket && sudo -u jacket npm ci
+cd /opt/jacket && sudo -u jacket npm ci && sudo -u jacket npm run build
 
 # One entry per site; the token is for backends (README § Backend middleware).
 sudo -u jacket mkdir -p data
@@ -159,7 +160,8 @@ subnet):
 sudo ufw allow from 192.168.1.0/24 to any port 8100 proto tcp
 ```
 
-**Updates**: `cd /opt/jacket && sudo -u jacket git pull && sudo -u jacket npm ci && sudo systemctl restart jacket`.
+**Updates**: `cd /opt/jacket && sudo -u jacket git pull && sudo -u jacket npm ci && sudo -u jacket npm run build &&
+sudo systemctl restart jacket`.
 Edit `sites.json` the same way, then restart: it is read on start. `journalctl -u jacket -f` shows the log.
 
 **Backups**: add `/opt/jacket/data` to whatever backs up `/opt/collections/data`. For a consistent copy while it
@@ -169,7 +171,7 @@ runs: `sqlite3 data/jacket.sqlite ".backup jacket-$(date +%F).sqlite"`.
 
 - `sudo systemctl restart jacket`, then a reboot: both `/healthz` answer each time.
 - From outside: `https://jacket.domain.com/s.js` loads, `https://jacket.domain.com/anything-else` is 404.
-- From a phone on mobile data: `http://<public ip>:8100/` does not answer.
+- From the LAN: `http://<lan ip>:8100/` shows the dashboard. From a phone on mobile data it does not answer.
 - Rate limit sees the visitor, not Caddy: from one machine, the 61st view in a minute gets 429, and another
   machine on another network still gets 204 straight after.
 

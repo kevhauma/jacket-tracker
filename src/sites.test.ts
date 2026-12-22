@@ -19,6 +19,7 @@ test('missing or invalid sites.json stops with a clear error', () => {
   assert.throws(() => loadSites(sitesFile([])), /non-empty array/);
   assert.throws(() => loadSites(sitesFile([{ name: 'a', origins: ['https://a.com/'] }])), /origins/);
   assert.throws(() => loadSites(sitesFile([{ name: 'a', origins: [], token: 'short' }])), /token/);
+  assert.throws(() => loadSites(sitesFile([{ name: 'all', origins: [] }])), /reserved/);
 });
 
 test('origin lookup is exact; token lookup finds the site', () => {
@@ -32,4 +33,5 @@ test('origin lookup is exact; token lookup finds the site', () => {
   assert.equal(sites.byToken(token), 'a');
   assert.equal(sites.byToken('b'.repeat(32)), undefined);
   assert.equal(sites.byToken(''), undefined);
+  assert.deepEqual(sites.names, ['a', 'b']);
 });

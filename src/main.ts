@@ -19,4 +19,4 @@ const listen = (handler: RequestListener, port: string, host: string, label: str
   createServer(handler).listen(Number(port), host, () => console.log(`${label} listening on ${host}:${port}`));
 
 listen(createIngest({ db, sites }), PUBLIC_PORT, PUBLIC_HOST, 'public (ingest)');
-listen(createDashboard(), PRIVATE_PORT, '0.0.0.0', 'private (dashboard)');
+listen(createDashboard({ db, sites }), PRIVATE_PORT, '0.0.0.0', 'private (dashboard)');
