@@ -20,7 +20,7 @@ One file per ticket in [tickets/](tickets/).
 | Ticket | Priority | Area | Title | Status |
 |---|---|---|---|---|
 | [INF-1](tickets/INF-1.md) | P0 | Infra | Project skeleton: one process, two ports | done |
-| [ING-1](tickets/ING-1.md) | P0 | Ingest | SQLite storage, sites.json and retention | open |
+| [ING-1](tickets/ING-1.md) | P0 | Ingest | SQLite storage, sites.json and retention | done |
 | [ING-2](tickets/ING-2.md) | P0 | Ingest | User agent parsing and bot detection | open |
 | [ING-3](tickets/ING-3.md) | P0 | Ingest | Browser page views: `GET /s.js`, `POST /e` | open |
 | [ING-4](tickets/ING-4.md) | P0 | Ingest | Server API events: `POST /e` with a bearer token | open |
@@ -38,7 +38,7 @@ One file per ticket in [tickets/](tickets/).
 
 ## Order (task list)
 
-1. - [ ] [INF-1](tickets/INF-1.md) skeleton, then [ING-1](tickets/ING-1.md) storage.
+1. - [x] [INF-1](tickets/INF-1.md) skeleton, then [ING-1](tickets/ING-1.md) storage.
 2. - [ ] [ING-2](tickets/ING-2.md), [ING-3](tickets/ING-3.md), [ING-4](tickets/ING-4.md): the tracker records events (check them locally against the SQLite file).
 3. - [ ] [INF-2](tickets/INF-2.md) deploy, [INT-1](tickets/INT-1.md) snippets, [INT-2](tickets/INT-2.md) collections: the first site sends real traffic.
 4. - [ ] [DASH-1](tickets/DASH-1.md) then [DASH-2](tickets/DASH-2.md), [DASH-3](tickets/DASH-3.md), [DASH-4](tickets/DASH-4.md). Until then, query the SQLite file by hand.

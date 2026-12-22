@@ -25,10 +25,10 @@ Nothing exists.
 
 ## Acceptance criteria
 
-- [ ] A fresh `DATA_DIR` gets the schema on first start; a second start changes nothing.
-- [ ] An invalid or missing `sites.json` stops the process with a clear error (no silent empty list).
-- [ ] Origin lookup is exact (`https://a.com` does not match `https://a.com.evil.com`).
-- [ ] Retention deletes a 13-month-old row and keeps an 11-month-old one (test).
+- [x] A fresh `DATA_DIR` gets the schema on first start; a second start changes nothing.
+- [x] An invalid or missing `sites.json` stops the process with a clear error (no silent empty list).
+- [x] Origin lookup is exact (`https://a.com` does not match `https://a.com.evil.com`).
+- [x] Retention deletes a 13-month-old row and keeps an 11-month-old one (test).
 
 ## Notes
 
