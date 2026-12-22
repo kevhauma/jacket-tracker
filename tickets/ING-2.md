@@ -27,11 +27,11 @@ Nothing exists.
 
 ## Acceptance criteria
 
-- [ ] Table test with real UA strings for each browser and OS listed above, including an iPad and
+- [x] Table test with real UA strings for each browser and OS listed above, including an iPad and
       an Android tablet.
-- [ ] Edge, Opera and Samsung Internet are not reported as Chrome.
-- [ ] Googlebot, bingbot, GPTBot and an unknown `FooCrawler` are detected as bots.
-- [ ] An empty or missing UA returns `Other` / `Other` / `desktop`, never throws.
+- [x] Edge, Opera and Samsung Internet are not reported as Chrome.
+- [x] Googlebot, bingbot, GPTBot and an unknown `FooCrawler` are detected as bots.
+- [x] An empty or missing UA returns `Other` / `Other` / `desktop`, never throws.
 
 ## Notes
 

@@ -21,7 +21,7 @@ One file per ticket in [tickets/](tickets/).
 |---|---|---|---|---|
 | [INF-1](tickets/INF-1.md) | P0 | Infra | Project skeleton: one process, two ports | done |
 | [ING-1](tickets/ING-1.md) | P0 | Ingest | SQLite storage, sites.json and retention | done |
-| [ING-2](tickets/ING-2.md) | P0 | Ingest | User agent parsing and bot detection | open |
+| [ING-2](tickets/ING-2.md) | P0 | Ingest | User agent parsing and bot detection | done |
 | [ING-3](tickets/ING-3.md) | P0 | Ingest | Browser page views: `GET /s.js`, `POST /e` | open |
 | [ING-4](tickets/ING-4.md) | P0 | Ingest | Server API events: `POST /e` with a bearer token | open |
 | [INF-2](tickets/INF-2.md) | P1 | Infra | Deploy: systemd, Caddy, firewall | open |
