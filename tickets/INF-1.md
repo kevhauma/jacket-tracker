@@ -28,10 +28,10 @@ server. `ingest/` and `dashboard/` are separate modules; one entry file starts b
 
 ## Acceptance criteria
 
-- [ ] `npm start` listens on both ports; `GET /healthz` answers 200 on each.
-- [ ] `src/ingest/` never imports from `src/dashboard/` and the other way round (only shared `src/db.ts`).
-- [ ] `npm run check` passes with at least one test.
-- [ ] `git init` with a `.gitignore` covering `data/` and `node_modules/`.
+- [x] `npm start` listens on both ports; `GET /healthz` answers 200 on each.
+- [x] `src/ingest/` never imports from `src/dashboard/` and the other way round (only shared `src/db.ts`).
+- [x] `npm run check` passes with at least one test.
+- [x] `git init` with a `.gitignore` covering `data/` and `node_modules/`.
 
 ## Notes
 
