@@ -93,12 +93,22 @@ Raw rows, queried directly; a daily job deletes rows older than 12 months. Rollu
 
 ## Dashboard
 
-One page: site picker (one site / all) + date range.
+One page: site picker (one site / all) + date range (presets or custom dates). The whole view lives in the URL.
+Traffic leads, API health follows.
 
-- **Pages** — views over time, top pages, top referrers.
-- **Device** — browser, OS, device type, screen sizes, viewport sizes, language.
-- **API** — requests over time; per route: count, error rate (4xx/5xx), p50 / p95 latency.
+- **Traffic** — page views or API calls: a heatmap (site × hour / day / week) over stacked columns, split by site,
+  device type, browser or OS (API calls: site or status). Click a cell or drag over the columns to zoom.
+- **Page view breakdown** — top pages, referrers, browser, OS, device type, screen, viewport, language. Click a row to
+  filter by it.
+- **API routes** — p50 to p95 per route on one log scale, call count, and a mark on failing, refusing or slow routes;
+  a route opens to its count, 4xx, 5xx, p50 and p95. Below it, API calls by status over time.
 - **Bots** — top bots and what they hit.
+
+Filters narrow page views only: API calls carry no page or browser, and `bot_hits` holds daily counts.
+
+Every site keeps one colour (`--site-1` to `--site-5` in `dashboard/src/style.css`, checked for colour blindness; later
+sites share grey), used in every chart and bar. Purple means selected, red and amber mean trouble. Light and dark follow
+the system. The font (Overpass) is served by jacket itself.
 
 ## Deploy
 

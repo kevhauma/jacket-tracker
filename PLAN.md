@@ -31,6 +31,7 @@ One file per ticket in [tickets/](tickets/).
 | [DASH-2](tickets/DASH-2.md) | P2 | Dashboard | Pages and Device sections | done |
 | [DASH-3](tickets/DASH-3.md) | P2 | Dashboard | API section: count, error rate, p50 / p95 | ready to deploy |
 | [DASH-4](tickets/DASH-4.md) | P2 | Dashboard | Bots section | done |
+| [DASH-5](tickets/DASH-5.md) | P2 | Dashboard | Redesign: heatmap, stacked sites, filters, route speeds | done |
 | [INT-3](tickets/INT-3.md) | P2 | Integration | money-mosaic-vibe: script tag + middleware (hairpin NAT check) | ready to deploy |
 | [INT-4](tickets/INT-4.md) | P2 | Integration | scuffed-dnd: script tag + TanStack Start middleware | ready to deploy |
 | [INT-5](tickets/INT-5.md) | P2 | Integration | swap and portfolio: script tag only | ready to deploy |
@@ -41,7 +42,7 @@ One file per ticket in [tickets/](tickets/).
 1. - [x] [INF-1](tickets/INF-1.md) skeleton, then [ING-1](tickets/ING-1.md) storage.
 2. - [x] [ING-2](tickets/ING-2.md), [ING-3](tickets/ING-3.md), [ING-4](tickets/ING-4.md): the tracker records events (check them locally against the SQLite file).
 3. - [ ] [INF-2](tickets/INF-2.md) deploy, [INT-1](tickets/INT-1.md) snippets, [INT-2](tickets/INT-2.md) collections: the first site sends real traffic.
-4. - [x] [DASH-1](tickets/DASH-1.md) then [DASH-2](tickets/DASH-2.md), [DASH-3](tickets/DASH-3.md), [DASH-4](tickets/DASH-4.md). Until then, query the SQLite file by hand.
+4. - [x] [DASH-1](tickets/DASH-1.md) then [DASH-2](tickets/DASH-2.md), [DASH-3](tickets/DASH-3.md), [DASH-4](tickets/DASH-4.md), [DASH-5](tickets/DASH-5.md). Until then, query the SQLite file by hand.
 5. - [ ] [INT-3](tickets/INT-3.md), [INT-4](tickets/INT-4.md), [INT-5](tickets/INT-5.md): the other sites.
 6. - [x] ~~[INT-6](tickets/INT-6.md) when nye-quiz goes live.~~ Won't do: nye-quiz stays on the party laptop.
 

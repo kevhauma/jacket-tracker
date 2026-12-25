@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { openDb } from '../db.ts';
-import { createDashboard, type Bots, type Device, type Pages, type Routes, type Summary } from './server.ts';
+import { createDashboard, type Bots, type Routes, type Series, type TopList } from './server.ts';
 
 const hour = 3_600_000;
+const day = 24 * hour;
 const from = Date.UTC(2026, 11, 1);
 
 async function start(staticDir = mkdtempSync(join(tmpdir(), 'jacket-dist-'))) {
@@ -26,8 +27,13 @@ async function start(staticDir = mkdtempSync(join(tmpdir(), 'jacket-dist-'))) {
   const view: View = { referrer: null, sw: 1920, sh: 1080, vw: 1200, vh: 800, lang: 'en', browser: 'Chrome', os: 'Windows', device: 'desktop' };
   const insertCall = db.prepare(`INSERT INTO events (ts, site, type, path, method, status, duration_ms) VALUES (?, ?, 'api', ?, ?, ?, ?)`);
   const get = async <T>(path: string) => (await (await fetch(`${base}${path}`)).json()) as T;
+  /** Asks for buckets of `bucket` ms, the way the browser does. */
+  const getSeries = (query: string, bucket: number, to: number) => {
+    const edges = Array.from({ length: Math.ceil((to - from) / bucket) }, (_, i) => from + i * bucket);
+    return get<Series>(`/api/series?${query}&from=${from}&to=${to}&edges=${edges}`);
+  };
   return {
-    base, db, get,
+    base, db, get, getSeries,
     add: (ts: number, site: string, type: string) => insert.run(ts, site, type),
     addCall: (site: string, method: string, route: string, status: number, durationMs: number, ts = from) =>
       insertCall.run(ts, site, route, method, status, durationMs),
@@ -52,42 +58,72 @@ test('a bad site, from or to is a 400 and runs no query', async () => {
     `site=nope&from=${from}&to=${from + hour}`,
     `site='all' OR 1=1&from=${from}&to=${from + hour}`,
   ]) {
-    const res = await fetch(`${base}/api/summary?${query}`);
+    const res = await fetch(`${base}/api/routes?${query}`);
     assert.equal(res.status, 400, query);
     assert.ok(((await res.json()) as { error: string }).error, query);
   }
-  assert.equal((await fetch(`${base}/api/summary?site=all&from=${from}&to=${from + hour}`)).status, 200);
+  assert.equal((await fetch(`${base}/api/routes?site=all&from=${from}&to=${from + hour}`)).status, 200);
 });
 
-test('empty data is an all-zero series, not an error', async () => {
+test('a bad type, group, list or edges is a 400', async () => {
   const { base } = await start();
-  const summary = (await (await fetch(`${base}/api/summary?site=all&from=${from}&to=${from + 24 * hour}`)).json()) as Summary;
-  assert.equal(summary.bucket, hour);
-  assert.equal(summary.points.length, 24);
-  assert.ok(summary.points.every(p => p.page === 0 && p.api === 0));
-  assert.deepEqual(summary.bySite, []);
+  const range = `site=a&from=${from}&to=${from + day}`;
+  const tooMany = Array.from({ length: 101 }, (_, i) => from + i);
+  for (const path of [
+    `series?${range}&type=bot&group=site&edges=${from}`,
+    `series?${range}&type=page&group=status&edges=${from}`, // page views have no status
+    `series?${range}&type=page&group=path;DROP&edges=${from}`,
+    `series?${range}&type=page&group=site`, // no edges
+    `series?${range}&type=page&group=site&edges=${from},x`,
+    `series?${range}&type=page&group=site&edges=${from + 1}`, // does not start at `from`
+    `series?${range}&type=page&group=site&edges=${from},${from + day}`, // starts at `to`
+    `series?${range}&type=page&group=site&edges=${from},${from + 2},${from + 1}`,
+    `series?${range}&type=page&group=site&edges=${tooMany}`,
+    `top?${range}&list=ua`,
+    `top?${range}`,
+  ]) {
+    const res = await fetch(`${base}/api/${path}`);
+    assert.equal(res.status, 400, path);
+    assert.ok(((await res.json()) as { error: string }).error, path);
+  }
 });
 
-test('counts land in hourly buckets for a day and daily ones beyond; site filters', async () => {
-  const { base, add } = await start();
+test('series: counts land in the asked buckets, split by site; type and site filter', async () => {
+  const { add, getSeries } = await start();
   add(from, 'a', 'page');
   add(from + 1, 'a', 'page');
   add(from + 3 * hour, 'a', 'api');
   add(from + 3 * hour, 'b', 'page');
   add(from - 1, 'a', 'page'); // before the range
-  add(from + 30 * 24 * hour, 'a', 'page'); // at `to`: excluded
-  const get = async (query: string) => (await (await fetch(`${base}/api/summary?${query}`)).json()) as Summary;
+  add(from + 30 * day, 'a', 'page'); // at `to`: excluded
 
-  const all = await get(`site=all&from=${from}&to=${from + 24 * hour}`);
-  assert.deepEqual(all.points[0], { ts: from, page: 2, api: 0 });
-  assert.deepEqual(all.points[3], { ts: from + 3 * hour, page: 1, api: 1 });
-  assert.deepEqual(all.bySite, [{ site: 'a', page: 2, api: 1 }, { site: 'b', page: 1, api: 0 }]);
+  const hourly = await getSeries('site=all&type=page&group=site', hour, from + day);
+  assert.equal(hourly.edges.length, 24);
+  assert.deepEqual(Object.keys(hourly.counts), ['a', 'b']);
+  assert.deepEqual(hourly.counts.a!.slice(0, 4), [2, 0, 0, 0]);
+  assert.deepEqual(hourly.counts.b!.slice(0, 5), [0, 0, 0, 1, 0]);
 
-  const month = await get(`site=a&from=${from}&to=${from + 30 * 24 * hour}`);
-  assert.equal(month.bucket, 24 * hour);
-  assert.equal(month.points.length, 30);
-  assert.deepEqual(month.points[0], { ts: from, page: 2, api: 1 });
-  assert.deepEqual(month.bySite, [{ site: 'a', page: 2, api: 1 }]);
+  const daily = await getSeries('site=a&type=page&group=site', day, from + 30 * day);
+  assert.deepEqual(daily.counts, { a: [2, ...Array<number>(29).fill(0)] });
+  assert.deepEqual((await getSeries('site=b&type=api&group=site', day, from + day)).counts, {});
+});
+
+test('series: buckets of unequal length, as on the days the clock changes', async () => {
+  const { add, get } = await start();
+  const edges = [from, from + 23 * hour, from + 48 * hour];
+  add(from + 23 * hour - 1, 'a', 'page');
+  add(from + 23 * hour, 'a', 'page');
+  add(from + 48 * hour - 1, 'a', 'page');
+  add(from + 50 * hour, 'a', 'page');
+  const series = await get<Series>(`/api/series?site=a&type=page&group=site&from=${from}&to=${from + 72 * hour}&edges=${edges}`);
+  assert.deepEqual(series.counts, { a: [1, 2, 1] });
+});
+
+test('series: API calls by status, 3xx counts as success', async () => {
+  const { addCall, getSeries } = await start();
+  for (const status of [200, 304, 404, 500, 503]) addCall('a', 'GET', '/x', status, 1);
+  const series = await getSeries('site=all&type=api&group=status', hour, from + hour);
+  assert.deepEqual(series.counts, { '4xx': [1], '5xx': [2], success: [2] });
 });
 
 test('serves the built dashboard and nothing outside it', async () => {
@@ -116,7 +152,7 @@ test('an unbuilt dashboard says how to build it', async () => {
   assert.match(await res.text(), /npm run build/);
 });
 
-test('pages: top pages and referrers match hand-written SQL; own-site referrers are hidden', async () => {
+test('top: pages are listed per site, referrers summed across sites with their split; own-site referrers are hidden', async () => {
   const { db, get, addView } = await start();
   addView({ ts: from, site: 'a', path: '/', referrer: 'https://news.test/item' });
   addView({ ts: from + 1, site: 'a', path: '/', referrer: 'https://a.test/other' }); // own site: hidden
@@ -125,23 +161,23 @@ test('pages: top pages and referrers match hand-written SQL; own-site referrers 
   addView({ ts: from + 4, site: 'b', path: '/', referrer: 'https://b.test/' }); // own site: hidden
   addView({ ts: from - 1, site: 'a', path: '/old' }); // before the range
 
-  const range = `from=${from}&to=${from + 24 * hour}`;
-  const all = await get<Pages>(`/api/pages?site=all&${range}`);
+  const range = `from=${from}&to=${from + day}`;
+  const pages = await get<TopList>(`/api/top?site=all&list=path&${range}`);
   const bySql = db.prepare(`SELECT site, path, COUNT(*) AS views FROM events WHERE type = 'page' AND ts >= ? AND ts < ?
-    GROUP BY site, path ORDER BY views DESC, site, path`).all(from, from + 24 * hour);
-  assert.deepEqual(all.pages, bySql.map(row => ({ ...row })));
-  assert.deepEqual(all.pages, [{ site: 'a', path: '/', views: 2 }, { site: 'b', path: '/', views: 2 }, { site: 'a', path: '/x', views: 1 }]);
-  assert.deepEqual(all.referrers, [{ referrer: 'https://news.test/item', views: 2 }, { referrer: 'https://b.test/', views: 1 }]);
-  assert.equal(all.points[0]!.page, 5);
-  assert.equal(all.points.length, 24);
-  assert.ok(all.points.slice(1).every(p => p.page === 0), 'empty buckets are 0, not gaps');
+    GROUP BY site, path ORDER BY views DESC, site, path`).all(from, from + day);
+  assert.equal(pages.views, 5);
+  assert.deepEqual(pages.rows, bySql.map(row => ({ value: row.path, total: row.views, sites: { [String(row.site)]: row.views } })));
 
-  const a = await get<Pages>(`/api/pages?site=a&${range}`);
-  assert.deepEqual(a.pages, [{ site: 'a', path: '/', views: 2 }, { site: 'a', path: '/x', views: 1 }]);
-  assert.deepEqual(a.referrers, [{ referrer: 'https://b.test/', views: 1 }, { referrer: 'https://news.test/item', views: 1 }]);
+  const referrers = await get<TopList>(`/api/top?site=all&list=referrer&${range}`);
+  assert.deepEqual(referrers.rows, [
+    { value: 'https://news.test/item', total: 2, sites: { a: 1, b: 1 } },
+    { value: 'https://b.test/', total: 1, sites: { a: 1 } },
+  ]);
+  const ofA = await get<TopList>(`/api/top?site=a&list=referrer&${range}`);
+  assert.deepEqual(ofA.rows.map(row => row.value), ['https://b.test/', 'https://news.test/item']);
 });
 
-test('device: each list counts page views only, top first, with the total for shares', async () => {
+test('top: device lists count page views only, with the total for shares', async () => {
   const { get, add, addView } = await start();
   addView({ ts: from, site: 'a', path: '/' });
   addView({ ts: from, site: 'a', path: '/' });
@@ -149,18 +185,42 @@ test('device: each list counts page views only, top first, with the total for sh
   addView({ ts: from, site: 'b', path: '/', browser: 'Firefox', sw: null }); // no screen size: left out of that list
   add(from, 'a', 'api'); // not a page view
 
-  const device = await get<Device>(`/api/device?site=all&from=${from}&to=${from + hour}`);
-  assert.equal(device.views, 4);
-  assert.deepEqual(device.browser, [{ value: 'Chrome', views: 2 }, { value: 'Firefox', views: 2 }]);
-  assert.deepEqual(device.os, [{ value: 'Windows', views: 3 }, { value: 'Linux', views: 1 }]);
-  assert.deepEqual(device.device, [{ value: 'desktop', views: 3 }, { value: 'mobile', views: 1 }]);
-  assert.deepEqual(device.screen, [{ value: '1920×1080', views: 2 }, { value: '390×844', views: 1 }]);
-  assert.deepEqual(device.viewport, [{ value: '1200×800', views: 3 }, { value: '390×700', views: 1 }]);
-  assert.deepEqual(device.lang, [{ value: 'en', views: 3 }, { value: 'nl-BE', views: 1 }]);
+  const top = async (list: string) => {
+    const { views, rows } = await get<TopList>(`/api/top?site=all&list=${list}&from=${from}&to=${from + hour}`);
+    assert.equal(views, 4);
+    return rows.map(row => [row.value, row.total]);
+  };
+  assert.deepEqual(await top('browser'), [['Chrome', 2], ['Firefox', 2]]);
+  assert.deepEqual(await top('os'), [['Windows', 3], ['Linux', 1]]);
+  assert.deepEqual(await top('device'), [['desktop', 3], ['mobile', 1]]);
+  assert.deepEqual(await top('screen'), [['1920×1080', 2], ['390×844', 1]]);
+  assert.deepEqual(await top('viewport'), [['1200×800', 3], ['390×700', 1]]);
+  assert.deepEqual(await top('lang'), [['en', 3], ['nl-BE', 1]]);
 
-  const empty = await get<Device>(`/api/device?site=a&from=${from + hour}&to=${from + 2 * hour}`);
-  assert.equal(empty.views, 0);
-  assert.deepEqual(empty.browser, []);
+  const empty = await get<TopList>(`/api/top?site=a&list=browser&from=${from + hour}&to=${from + 2 * hour}`);
+  assert.deepEqual(empty, { list: 'browser', views: 0, rows: [] });
+});
+
+test('filters narrow page views, combine, and are bound rather than built into the SQL', async () => {
+  const { get, addView, addCall, getSeries } = await start();
+  const news = 'https://news.test/?a=1&b=2';
+  addView({ ts: from, site: 'a', path: '/', referrer: news });
+  addView({ ts: from, site: 'a', path: '/x', referrer: news, browser: 'Firefox' });
+  addView({ ts: from, site: 'b', path: '/', browser: 'Firefox', sw: 390, sh: 844 });
+  addCall('a', 'GET', '/', 200, 1);
+
+  const range = `from=${from}&to=${from + hour}`;
+  const paths = async (filter: string) => {
+    const { rows } = await get<TopList>(`/api/top?site=all&list=path&${range}&${filter}`);
+    return rows.map(row => `${Object.keys(row.sites)} ${row.value}`);
+  };
+  assert.deepEqual(await paths('browser=Firefox'), ['a /x', 'b /']);
+  assert.deepEqual(await paths(`browser=Firefox&referrer=${encodeURIComponent(news)}`), ['a /x']);
+  assert.deepEqual(await paths(`screen=${encodeURIComponent('390×844')}`), ['b /']);
+  assert.deepEqual(await paths(`path=${encodeURIComponent("' OR 1=1 --")}`), []);
+
+  assert.deepEqual((await getSeries('site=all&type=page&group=site&browser=Firefox', hour, from + hour)).counts, { a: [1], b: [1] });
+  assert.deepEqual((await getSeries('site=all&type=api&group=site&browser=Firefox', hour, from + hour)).counts, { a: [1] }, 'API calls have no browser');
 });
 
 test('routes: count, 4xx and 5xx apart, p50 / p95 by nearest rank', async () => {
@@ -180,7 +240,6 @@ test('routes: count, 4xx and 5xx apart, p50 / p95 by nearest rank', async () => 
     { site: 'a', method: 'POST', route: '/api/items/:id', count: 1, clientErrors: 0, serverErrors: 0, p50: 7, p95: 7 },
     { site: 'b', method: 'GET', route: '/api/items/:id', count: 1, clientErrors: 0, serverErrors: 0, p50: 3, p95: 3 },
   ]);
-  assert.equal(all.points[0]!.api, 102);
 
   const b = await get<Routes>(`/api/routes?site=b&${range}`);
   assert.deepEqual(b.routes.map(r => r.site), ['b']);
@@ -206,13 +265,13 @@ test('bots: sums match bot_hits for the days the range touches; each bot has its
     firstDay: '2026-12-01',
     lastDay: '2026-12-02',
     bots: [
-      { bot: 'Googlebot', hits: 12, paths: [{ site: 'a', path: '/', hits: 7 }, { site: 'a', path: '/x', hits: 4 }, { site: 'b', path: '/', hits: 1 }] },
-      { bot: 'GPTBot', hits: 3, paths: [{ site: 'b', path: '/blog', hits: 3 }] },
+      { bot: 'Googlebot', hits: 12, sites: { a: 11, b: 1 }, paths: [{ site: 'a', path: '/', hits: 7 }, { site: 'a', path: '/x', hits: 4 }, { site: 'b', path: '/', hits: 1 }] },
+      { bot: 'GPTBot', hits: 3, sites: { b: 3 }, paths: [{ site: 'b', path: '/blog', hits: 3 }] },
     ],
   });
 
   // A range inside one day still reads that whole day.
   const b = await get<Bots>(`/api/bots?site=b&from=${from + 25 * hour}&to=${from + 26 * hour}`);
-  assert.deepEqual(b.bots, [{ bot: 'Googlebot', hits: 1, paths: [{ site: 'b', path: '/', hits: 1 }] }]);
+  assert.deepEqual(b.bots, [{ bot: 'Googlebot', hits: 1, sites: { b: 1 }, paths: [{ site: 'b', path: '/', hits: 1 }] }]);
   assert.deepEqual((await get<Bots>(`/api/bots?site=a&from=${from + 72 * hour}&to=${from + 96 * hour}`)).bots, []);
 });

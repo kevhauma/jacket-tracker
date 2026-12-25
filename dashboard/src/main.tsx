@@ -1,217 +1,346 @@
 /// <reference types="vite/client" />
-import { type ReactNode, StrictMode, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, type ReactNode, StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Bots, Device, Pages, Routes, Summary } from '../../src/dashboard/server.ts';
-import { BarTable, LineChart } from './charts.tsx';
+import type { Bots, Dimension, EventType, Group, Routes, Series, TopList } from '../../src/dashboard/server.ts';
+import { type Bar, BarList, Heatmap, type Key, sum, TimeChart } from './charts.tsx';
+import { RouteSpeeds } from './routes.tsx';
+import { bucketEdges, fromDateInput, presets, resolveRange, startOfDay, type TimeWindow, toDateInput, windowLabel } from './time.ts';
+import { defaultRange, dimensionLabels, dimensionNames, type Filters, groupLabels, readView, toQuery, type View, writeView } from './view.ts';
 import './style.css';
 
-const day = 86_400_000;
-const ranges = { '24h': day, '7d': 7 * day, '30d': 30 * day, '12mo': 365 * day };
-type Range = keyof typeof ranges;
-const isRange = (value: string | null): value is Range => value !== null && Object.hasOwn(ranges, value);
+const getJson = async <T,>(url: string): Promise<T> => {
+  const response = await fetch(url);
+  if (response.ok) return response.json() as Promise<T>;
+  const body = (await response.json().catch(() => null)) as { error?: string } | null;
+  throw new Error(body?.error ?? response.statusText);
+};
 
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? res.statusText);
-  return res.json() as Promise<T>;
-}
+type Loaded<T> = { data?: T; error?: Error; isStale?: boolean };
 
-// Site and range live in the URL query, so a view can be bookmarked and survives a reload.
-const initial = new URLSearchParams(location.search);
-const initialRange = initial.get('range');
+/** Keeps the last answer, marked stale, while the next one loads. */
+const useApi = <T,>(url: string | undefined): Loaded<T> => {
+  const [loaded, setLoaded] = useState<{ url: string; data?: T; error?: Error }>();
+  useEffect(() => {
+    if (!url) return;
+    let isCurrent = true;
+    getJson<T>(url).then(data => isCurrent && setLoaded({ url, data }), (error: Error) => isCurrent && setLoaded({ url, error }));
+    return () => void (isCurrent = false);
+  }, [url]);
+  return { ...loaded, isStale: loaded?.url !== url };
+};
 
-function App() {
-  const [site, setSite] = useState(initial.get('site') ?? 'all');
-  const [range, setRange] = useState<Range>(isRange(initialRange) ? initialRange : '7d');
-  const [sites, setSites] = useState<string[] | Error>([]);
-  // `to` is fixed when site or range changes, so every section reads the same window.
-  const query = useMemo(() => {
-    const to = Date.now();
-    return String(new URLSearchParams({ site, from: String(to - ranges[range]), to: String(to) }));
-  }, [site, range]);
+// shortcut: five site colours that stay apart for colour-blind readers, later sites share grey; add more when a sixth site is tracked
+const siteColors = 5;
+const siteKey = (name: string, index: number): Key => ({ name, label: name, color: index < siteColors ? `var(--site-${index + 1})` : 'var(--site-other)' });
+
+// Fixed orders, so a filter never repaints what is left.
+const groupValues: Record<Exclude<Group, 'site'>, string[]> = {
+  device: ['desktop', 'mobile', 'tablet'],
+  browser: ['Chrome', 'Safari', 'Firefox', 'Edge', 'Samsung', 'Opera', 'Other'],
+  os: ['Windows', 'iOS', 'Android', 'macOS', 'Linux', 'Other'],
+  status: ['success', '4xx', '5xx'],
+};
+const statusLabels: Record<string, string> = { success: '2xx and 3xx' };
+
+const seriesKeys = ({ group, counts }: Series, sites: Key[]): Key[] => {
+  if (group === 'site') return sites.filter(site => counts[site.name]);
+  const values = groupValues[group];
+  return values.map((name, i) => {
+    const shade = 100 - (i * 85) / values.length;
+    const color = group === 'status' ? `var(--status-${name})` : `color-mix(in oklab, var(--accent) ${shade}%, var(--panel))`;
+    return { name, label: statusLabels[name] ?? name, color };
+  }).filter(key => counts[key.name]);
+};
+
+const typeLabels: Record<EventType, string> = { page: 'Page views', api: 'API calls' };
+const typeNouns: Record<EventType, string> = { page: 'page views', api: 'API calls' };
+const filterLabels = { ...dimensionLabels, path: 'Page', referrer: 'Referrer' };
+const withoutScheme = (referrer: string) => referrer.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
+const valueLabel = (dimension: Dimension, value: string) => (dimension === 'referrer' ? withoutScheme(value) : value);
+
+const App = () => {
+  const [view, setView] = useState(() => readView(location.search));
+  const [siteList, setSiteList] = useState<string[] | Error>([]);
+  const { site, filters, type, group, list } = view;
+  const update = (patch: Partial<View>) => setView(current => ({ ...current, ...patch }));
+  const zoom = (range: TimeWindow) => update({ range });
+  const toggleFilter = (dimension: Dimension, value: string) =>
+    update({ filters: { ...filters, [dimension]: filters[dimension] === value ? undefined : value } });
 
   useEffect(() => {
-    getJson<string[]>('/api/sites').then(setSites, setSites);
+    getJson<string[]>('/api/sites').then(setSiteList, setSiteList);
   }, []);
-  useEffect(() => history.replaceState(null, '', `?${new URLSearchParams({ site, range })}`), [site, range]);
+  useEffect(() => history.replaceState(null, '', `?${writeView(view)}`), [view]);
 
-  const summary = useApi<Summary>('/api/summary', query);
-  const pages = useApi<Pages>('/api/pages', query);
-  const device = useApi<Device>('/api/device', query);
-  const routes = useApi<Routes>('/api/routes', query);
-  const bots = useApi<Bots>('/api/bots', query);
-  const showSite = site === 'all';
+  // `to` is fixed when the range is set, so every section reads the same window.
+  const timeWindow = useMemo(() => {
+    const now = Date.now();
+    return resolveRange(view.range, now);
+  }, [view.range]);
+  const edges = useMemo(() => bucketEdges(timeWindow).join(), [timeWindow]);
+
+  const scope = { site, ...timeWindow };
+  const pageFilters = type === 'page' ? filters : {};
+  const bySiteQuery = toQuery({ ...scope, ...pageFilters, site: 'all', type, group: 'site', edges });
+  const groupedQuery = toQuery({ ...scope, ...pageFilters, type, group, edges });
+  const topQuery = toQuery({ ...scope, ...filters, [list]: undefined, list });
+  const statusQuery = toQuery({ ...scope, type: 'api', group: 'status', edges });
+  const scopeQuery = toQuery(scope);
+  const bySite = useApi<Series>(`/api/series?${bySiteQuery}`);
+  const grouped = useApi<Series>(group === 'site' ? undefined : `/api/series?${groupedQuery}`);
+  const top = useApi<TopList>(`/api/top?${topQuery}`);
+  const routes = useApi<Routes>(`/api/routes?${scopeQuery}`);
+  const status = useApi<Series>(`/api/series?${statusQuery}`);
+  const bots = useApi<Bots>(`/api/bots?${scopeQuery}`);
+
+  // A site that left sites.json still has events: it comes after the known ones.
+  const knownSites = Array.isArray(siteList) ? siteList : [];
+  const removedSites = Object.keys(bySite.data?.counts ?? {}).filter(name => !knownSites.includes(name));
+  const sites = [...knownSites, ...removedSites].map(siteKey);
+  // Until the first grouped answer arrives, the per-site chart stays up.
+  const isGroupedReady = grouped.data !== undefined || grouped.error !== undefined;
+  const chart = group === 'site' ? bySite : isGroupedReady ? grouped : { ...bySite, isStale: true };
+  const chartSites = site === 'all' ? sites : sites.filter(key => key.name === site);
+  const hasPageFilters = Object.values(filters).some(value => value !== undefined);
 
   return (
     <>
       <header>
         <h1>jacket</h1>
-        <label>
-          Site{' '}
-          <select value={site} onChange={e => setSite(e.target.value)}>
-            <option value="all">All sites</option>
-            {Array.isArray(sites) && sites.map(name => <option key={name} value={name}>{name}</option>)}
-          </select>
-        </label>
-        <div role="group" aria-label="Date range" className="ranges">
-          {(Object.keys(ranges) as Range[]).map(r => (
-            <button key={r} type="button" aria-pressed={r === range} onClick={() => setRange(r)}>{r}</button>
-          ))}
-        </div>
+        <select aria-label="Site" value={site} onChange={event => update({ site: event.target.value })}>
+          <option value="all">All sites</option>
+          {knownSites.map(name => <option key={name} value={name}>{name}</option>)}
+        </select>
+        <RangePicker view={view} timeWindow={timeWindow} update={update} />
       </header>
-      {sites instanceof Error && <p className="note error" role="alert">Could not load sites: {sites.message}</p>}
       <main>
-        <Section id="summary" title="Events" data={summary}>
-          {s => (s.bySite.length === 0 ? <p className="note">No events in this range.</p> : (
-            <>
-              <LineChart labels={s.points.map(p => bucketLabel(s.bucket, p.ts))} series={[
-                { label: 'Page views', className: 'series-page', values: s.points.map(p => p.page) },
-                { label: 'API calls', className: 'series-api', values: s.points.map(p => p.api) },
-              ]} />
-              <BarTable head={['Site', 'Events']} rows={s.bySite.map(row => ({ label: row.site, value: row.page + row.api }))} />
-            </>
-          ))}
-        </Section>
-        <Section id="pages" title="Pages" data={pages}>
-          {p => (p.pages.length === 0 ? <p className="note">No page views in this range.</p> : (
-            <>
-              <LineChart labels={p.points.map(point => bucketLabel(p.bucket, point.ts))}
-                series={[{ label: 'Page views', className: 'series-page', values: p.points.map(point => point.page) }]} />
-              <div className="grid">
-                <BarTable head={['Page', 'Views']}
-                  rows={p.pages.map(row => ({ label: showSite ? `${row.site} ${row.path}` : row.path, value: row.views }))} />
-                {p.referrers.length === 0 ? <p className="note">No outside referrers in this range.</p>
-                  : <BarTable head={['Referrer', 'Views']} rows={p.referrers.map(row => ({ label: row.referrer, value: row.views }))} />}
-              </div>
-            </>
-          ))}
-        </Section>
-        <Section id="device" title="Device" data={device}>
-          {d => (d.views === 0 ? <p className="note">No page views in this range.</p> : (
-            <div className="grid">
-              {deviceLists.map(([list, head]) => (
-                <BarTable key={list} head={[head, 'Share']} total={d.views}
-                  rows={d[list].map(row => ({ label: row.value, value: row.views }))} />
-              ))}
-            </div>
-          ))}
-        </Section>
-        <Section id="api" title="API" data={routes}>
-          {r => (r.routes.length === 0 ? <p className="note">No API calls in this range.</p> : (
-            <>
-              <LineChart labels={r.points.map(point => bucketLabel(r.bucket, point.ts))}
-                series={[{ label: 'API calls', className: 'series-api', values: r.points.map(point => point.api) }]} />
-              <div className="scroll"><RouteTable routes={r.routes} showSite={showSite} /></div>
-            </>
-          ))}
-        </Section>
-        <Section id="bots" title="Bots" data={bots}>
-          {b => <BotList data={b} showSite={showSite} />}
-        </Section>
+        {siteList instanceof Error && <p className="note error" role="alert">Could not load sites: {siteList.message}</p>}
+        <ActiveFilters view={view} timeWindow={timeWindow} update={update} />
+        <div className="main-column">
+          <Section title="Traffic" className="traffic" loaded={chart}>
+            {series => {
+              const keys = seriesKeys(series, chartSites);
+              const total = sum(keys.flatMap(key => series.counts[key.name]!));
+              return (
+                <>
+                  <div className="toolbar">
+                    <p className="total"><strong>{total.toLocaleString()}</strong> {typeNouns[series.type]}</p>
+                    <Segments label="Count" options={typeLabels} value={type} onChange={value => update({ type: value, group: 'site' })} />
+                    <label>
+                      <span>Stack by </span>
+                      <select value={group} onChange={event => update({ group: event.target.value as Group })}>
+                        {Object.entries(groupLabels[type]).map(([name, label]) => <option key={name} value={name}>{label}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  {type === 'api' && hasPageFilters && <ScopeNote />}
+                  {bySite.data && (
+                    <Heatmap series={bySite.data} sites={sites} selected={site}
+                      onSelect={name => update({ site: site === name || !knownSites.includes(name) ? 'all' : name })}
+                      onZoom={(name, range) => update({ ...(knownSites.includes(name) && { site: name }), ...(range && { range }) })} />
+                  )}
+                  {total === 0 ? <p className="note">No {typeNouns[series.type]} match. Remove a filter or widen the dates.</p>
+                    : <TimeChart series={series} keys={keys} name={typeLabels[series.type]} onZoom={zoom} />}
+                  {series.group !== 'site' && (
+                    <Legend series={series} keys={keys} selected={filters}
+                      onSelect={series.group === 'status' ? undefined : value => toggleFilter(series.group as Dimension, value)} />
+                  )}
+                </>
+              );
+            }}
+          </Section>
+          <Section title="API routes" className="api" loaded={routes}>
+            {({ routes: rows }) => (
+              <>
+                {hasPageFilters && <ScopeNote />}
+                {rows.length === 0 ? <p className="note">No API calls{site !== 'all' && ` from ${site}`} in this range.</p>
+                  : <RouteSpeeds routes={rows} sites={sites} showSite={site === 'all'} />}
+              </>
+            )}
+          </Section>
+          <Section title="API calls by status" className="api" loaded={status}>
+            {series => {
+              const keys = seriesKeys(series, sites);
+              return keys.length === 0 ? <p className="note">No API calls in this range.</p> : (
+                <>
+                  <TimeChart series={series} keys={keys} name="API calls by status" onZoom={zoom} />
+                  <Legend series={series} keys={keys} />
+                </>
+              );
+            }}
+          </Section>
+        </div>
+        <div className="side-column">
+          <Section title="Page view breakdown" loaded={top}>
+            {data => (
+              <>
+                <div className="tabs" role="group" aria-label="Breakdown">
+                  {dimensionNames.map(name => (
+                    <button key={name} type="button" aria-pressed={list === name} onClick={() => update({ list: name })}>{dimensionLabels[name]}</button>
+                  ))}
+                </div>
+                <Breakdown key={data.list} data={data} view={view} sites={sites} update={update} toggleFilter={toggleFilter} />
+              </>
+            )}
+          </Section>
+          <Section title="Bots" className="bots" loaded={bots}>
+            {data => <BotList data={data} sites={sites} showSite={site === 'all'} />}
+          </Section>
+        </div>
       </main>
     </>
   );
-}
+};
 
-const deviceLists = [
-  ['browser', 'Browser'], ['os', 'OS'], ['device', 'Device type'],
-  ['screen', 'Screen'], ['viewport', 'Viewport'], ['lang', 'Language'],
-] as const;
+type ViewControl = { view: View; timeWindow: TimeWindow; update: (patch: Partial<View>) => void };
 
-type Route = Routes['routes'][number];
-const percent = (part: number, whole: number) => (part / whole).toLocaleString([], { style: 'percent', maximumFractionDigits: 1 });
-const routeColumns: { label: string; value: (r: Route) => number }[] = [
-  { label: 'Count', value: r => r.count },
-  { label: '4xx', value: r => r.clientErrors / r.count },
-  { label: '5xx', value: r => r.serverErrors / r.count },
-  { label: 'p50 ms', value: r => r.p50 },
-  { label: 'p95 ms', value: r => r.p95 },
-];
-
-/** Per (method, route): count, error rates and latency; a column header sorts by it, again to flip. */
-function RouteTable({ routes, showSite }: { routes: Route[]; showSite: boolean }) {
-  const [sort, setSort] = useState({ column: 0, descending: true });
-  const key = routeColumns[sort.column]!.value;
-  const sorted = routes.toSorted((a, b) => (sort.descending ? key(b) - key(a) : key(a) - key(b)));
-  return (
-    <table className="bars routes">
-      <thead>
-        <tr>
-          <th scope="col">Route</th>
-          {routeColumns.map((column, i) => (
-            <th key={column.label} scope="col" aria-sort={i === sort.column ? (sort.descending ? 'descending' : 'ascending') : undefined}>
-              <button type="button" onClick={() => setSort({ column: i, descending: i === sort.column ? !sort.descending : true })}>
-                {column.label}
-              </button>
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {sorted.map(r => (
-          <tr key={`${r.site} ${r.method} ${r.route}`}>
-            <td>{showSite && `${r.site} `}<b>{r.method}</b> {r.route}</td>
-            <td>{r.count.toLocaleString()}</td>
-            <td>{percent(r.clientErrors, r.count)}</td>
-            <td className={r.serverErrors ? 'error' : undefined}>{percent(r.serverErrors, r.count)}</td>
-            <td>{r.p50.toLocaleString()}</td>
-            <td>{r.p95.toLocaleString()}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-/** Top bots; the chosen one's top paths below. */
-function BotList({ data, showSite }: { data: Bots; showSite: boolean }) {
-  const [chosen, setChosen] = useState<string>();
-  const bot = data.bots.find(b => b.bot === chosen) ?? data.bots[0];
-  const days = data.firstDay === data.lastDay ? data.firstDay : `${data.firstDay} to ${data.lastDay}`;
+const RangePicker = ({ view, timeWindow, update }: ViewControl) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const { range } = view;
+  const isCustom = !('preset' in range);
+  const { from, to } = timeWindow;
+  const today = Date.now();
+  const oldest = startOfDay(today, -364);
+  const [fromDay, toDay, firstDay, lastDay] = [from, to - 1, oldest, today].map(toDateInput);
+  const submitDates = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const picked = ['from', 'to'].map(name => fromDateInput(`${form.get(name)}`));
+    const end = startOfDay(Math.max(...picked), 1);
+    update({ range: { from: Math.min(...picked), to: Math.min(end, today) } });
+  };
   return (
     <>
-      <p className="note">
-        Daily counts, whole UTC days {days}. Bots that fetch the HTML only run no script and are not counted.
-      </p>
-      {!bot ? <p className="note">No bot hits in this range.</p> : (
-        <div className="grid">
-          <BarTable head={['Bot', 'Hits']} rows={data.bots.map(b => ({
-            key: b.bot,
-            value: b.hits,
-            label: <button type="button" className="link" aria-pressed={b === bot} onClick={() => setChosen(b.bot)}>{b.bot}</button>,
-          }))} />
-          <BarTable head={[`${bot.bot} paths`, 'Hits']}
-            rows={bot.paths.map(p => ({ label: showSite ? `${p.site} ${p.path}` : p.path, value: p.hits }))} />
-        </div>
+      <div className="segments" role="group" aria-label="Date range">
+        {presets.map(preset => (
+          <button key={preset} type="button" aria-pressed={'preset' in range && range.preset === preset}
+            onClick={() => { setIsOpen(false); update({ range: { preset } }); }}>{preset}</button>
+        ))}
+        <button type="button" aria-pressed={isCustom} aria-expanded={isOpen} onClick={() => setIsOpen(!isOpen)}>Custom</button>
+      </div>
+      {isOpen && (
+        <form className="dates" key={`${fromDay} ${toDay}`} onSubmit={submitDates}>
+          <input type="date" name="from" aria-label="From" defaultValue={fromDay} min={firstDay} max={lastDay} required />
+          to
+          <input type="date" name="to" aria-label="To" defaultValue={toDay} min={firstDay} max={lastDay} required />
+          <button type="submit">Show</button>
+        </form>
       )}
     </>
   );
-}
+};
 
-function useApi<T>(path: string, query: string): T | Error | undefined {
-  const [data, setData] = useState<T | Error>();
-  useEffect(() => {
-    let current = true;
-    setData(undefined);
-    getJson<T>(`${path}?${query}`).then(result => current && setData(result), (error: Error) => current && setData(error));
-    return () => void (current = false);
-  }, [path, query]);
-  return data;
-}
-
-function Section<T>({ id, title, data, children }: { id: string; title: string; data: T | Error | undefined; children: (data: T) => ReactNode }) {
-  return (
-    <section aria-labelledby={id}>
-      <h2 id={id}>{title}</h2>
-      {data === undefined ? <p className="note">Loading…</p>
-        : data instanceof Error ? <p className="note error" role="alert">Could not load: {data.message}</p>
-        : children(data)}
-    </section>
+const ActiveFilters = ({ view, timeWindow, update }: ViewControl) => {
+  const { site, range, filters } = view;
+  const active = dimensionNames.filter(name => filters[name] !== undefined);
+  const isCustom = !('preset' in range);
+  if (site === 'all' && active.length === 0 && !isCustom) return null;
+  const chip = (label: string, value: string, patch: Partial<View>) => (
+    <button key={label} type="button" className="chip" aria-label={`Remove filter ${label} ${value}`} onClick={() => update(patch)}>
+      <small>{label}</small> {value}
+      <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1l-8 8" /></svg>
+    </button>
   );
-}
+  return (
+    <div className="chips">
+      {site !== 'all' && chip('Site', site, { site: 'all' })}
+      {active.map(name => chip(filterLabels[name], valueLabel(name, filters[name]!), { filters: { ...filters, [name]: undefined } }))}
+      {isCustom && chip('Dates', windowLabel(timeWindow), { range: defaultRange })}
+      <button type="button" className="text-button" onClick={() => update({ site: 'all', filters: {}, range: isCustom ? defaultRange : range })}>Clear all</button>
+    </div>
+  );
+};
 
-const bucketLabel = (bucket: number, ts: number) =>
-  bucket < day ? new Date(ts).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })
-    : new Date(ts).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+type SegmentsProps<T extends string> = { label: string; options: Record<T, string>; value: T; onChange: (value: T) => void };
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+const Segments = <T extends string>({ label, options, value, onChange }: SegmentsProps<T>) => (
+  <div className="segments" role="group" aria-label={label}>
+    {(Object.keys(options) as T[]).map(name => (
+      <button key={name} type="button" aria-pressed={name === value} onClick={() => onChange(name)}>{options[name]}</button>
+    ))}
+  </div>
+);
+
+const ScopeNote = () => <p className="note">Only the site and dates apply here: page views and API calls are not linked in the data.</p>;
+
+type LegendProps = { series: Series; keys: Key[]; selected?: Filters; onSelect?: (value: string) => void };
+
+const Legend = ({ series, keys, selected, onSelect }: LegendProps) => (
+  <div className="legend">
+    {keys.map(({ name, label, color }) => {
+      const total = sum(series.counts[name]!);
+      const content = <><i className="swatch" style={{ background: color }} />{label} <b>{total.toLocaleString()}</b></>;
+      return onSelect
+        ? <button key={name} type="button" aria-pressed={selected?.[series.group as Dimension] === name} onClick={() => onSelect(name)}>{content}</button>
+        : <span key={name}>{content}</span>;
+    })}
+  </div>
+);
+
+type BreakdownProps = { data: TopList; view: View; sites: Key[]; update: (patch: Partial<View>) => void; toggleFilter: (dimension: Dimension, value: string) => void };
+
+/** One top list. Pages and referrers show counts, the device lists a share of all page views. */
+const Breakdown = ({ data, view, sites, update, toggleFilter }: BreakdownProps) => {
+  const { list, views, rows } = data;
+  if (rows.length === 0) {
+    return <p className="note">{list === 'referrer' && views > 0 ? 'No outside referrers in this range.' : 'No page views match. Remove a filter or widen the dates.'}</p>;
+  }
+  const isCount = list === 'path' || list === 'referrer';
+  const bars = rows.map(({ value, total, sites: split }): Bar => {
+    // The server lists a path once per site, so its split holds that one site.
+    const pathSite = list === 'path' && view.site === 'all' ? Object.keys(split)[0] : undefined;
+    const share = (total / views).toLocaleString([], { style: 'percent', maximumFractionDigits: 1 });
+    return {
+      key: `${pathSite} ${value}`,
+      label: <>{pathSite && <small>{pathSite} </small>}{valueLabel(list, value)}</>,
+      text: isCount ? total.toLocaleString() : share,
+      value: total,
+      sites: split,
+      isSelected: view.filters[list] === value,
+      onSelect: () => (pathSite && view.filters.path !== value ? update({ site: pathSite, filters: { ...view.filters, path: value } }) : toggleFilter(list, value)),
+    };
+  });
+  return <BarList bars={bars} sites={sites} />;
+};
+
+/** Top bots; the chosen one's top paths below. */
+const BotList = ({ data, sites, showSite }: { data: Bots; sites: Key[]; showSite: boolean }) => {
+  const [chosen, setChosen] = useState<string>();
+  const bot = data.bots.find(candidate => candidate.bot === chosen) ?? data.bots[0];
+  const days = data.firstDay === data.lastDay ? data.firstDay : `${data.firstDay} to ${data.lastDay}`;
+  const botBars = data.bots.map((candidate): Bar => ({
+    key: candidate.bot, label: candidate.bot, text: candidate.hits.toLocaleString(), value: candidate.hits, sites: candidate.sites,
+    isSelected: candidate === bot, onSelect: () => setChosen(candidate.bot),
+  }));
+  const pathBars = bot?.paths.map(({ site, path, hits }): Bar => ({
+    key: `${site} ${path}`, label: <>{showSite && <small>{site} </small>}{path}</>, text: hits.toLocaleString(), value: hits, sites: { [site]: hits },
+  }));
+  return (
+    <>
+      {!bot || !pathBars ? <p className="note">No bot hits in this range.</p> : (
+        <>
+          <BarList bars={botBars} sites={sites} />
+          <h3>{bot.bot} paths</h3>
+          <BarList bars={pathBars} sites={sites} />
+        </>
+      )}
+      <p className="note">
+        Daily counts, whole UTC days {days}. Page and device filters do not apply. Bots that fetch the HTML only run no script and are not counted.
+      </p>
+    </>
+  );
+};
+
+type SectionProps<T> = { title: string; className?: string; loaded: Loaded<T>; children: (data: T) => ReactNode };
+
+const Section = <T,>({ title, className = '', loaded: { data, error, isStale = false }, children }: SectionProps<T>) => (
+  <section className={`panel ${className}`} aria-label={title} aria-busy={isStale}>
+    <h2>{title}</h2>
+    {error ? <p className="note error" role="alert">Could not load: {error.message}</p>
+      : data === undefined ? <p className="note">Loading…</p>
+      : children(data)}
+  </section>
+);
+
+const root = createRoot(document.getElementById('root')!);
+root.render(<StrictMode><App /></StrictMode>);
