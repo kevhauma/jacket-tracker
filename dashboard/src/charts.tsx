@@ -154,6 +154,7 @@ export const Heatmap = ({ series, sites, selected, onSelect, onZoom }: HeatmapPr
   };
   return (
     <div className="heatmap">
+      <div className="heat-axis"><TimeAxis series={series} /></div>
       {rows.map(({ site, values }) => (
         <div key={site.name} className={selected === 'all' || selected === site.name ? 'heat-row' : 'heat-row dimmed'}>
           <button type="button" aria-pressed={selected === site.name} onClick={() => onSelect(site.name)}>
